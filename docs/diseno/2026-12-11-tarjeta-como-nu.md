@@ -120,8 +120,9 @@ Pago total              $…          lo más que se puede pagar hoy (maxPayment
 
 ### 6.4 Comisiones
 - Una compra puede tener una **comisión** opcional: dinero, ≥ 0, menor o igual al monto de la compra.
-  El campo se llama "Comisión (opcional)" en el formulario de compra, con ayuda: "Por ejemplo, la comisión de
-  un avance".
+  En Nu solo los **avances** cobran comisión: $5.000, **una sola vez**, en la primera cuota (aclaración del
+  dueño, 2026-12-11). En el formulario de compra hay una casilla **"Es un avance"**; al marcarla aparece el campo
+  "Comisión del avance" ya lleno con $5.000, que se puede cambiar. Sin la casilla, la compra no tiene comisión.
 - Se debe completa en la **primera fecha de pago** de la compra (junto con la cuota 1), como en Nu. No genera interés.
 - Reparto de un pago: lo vencido de lo más antiguo a lo más nuevo, y en la misma fecha **manejo, comisión,
   interés, capital**; luego lo del periodo en el mismo orden; luego las comisiones aún no cobradas (ver abajo);
