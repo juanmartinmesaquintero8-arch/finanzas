@@ -195,58 +195,68 @@ describe('allocatePayment: límites', () => {
 });
 
 describe('paymentPreview', () => {
-  it('agrupa por compra y manejo; la plata de más es capital de las próximas cuotas, sin opciones', () => {
-    // Mismo caso que purchaseSchedule: parcial el 15 feb, cierre de la cuota 1 el 1 mar, 500.000 el 10 mar.
-    const pay = (seq: number, paidOn: string, allocations: Allocation[]) =>
-      createCardPayment({
-        id: `p${seq}`,
-        cardId: 'c1',
-        seq,
-        paidOn: d(paidOn),
-        fromAccountId: 'a1',
-        total: cop(allocations.reduce((a, x) => a + (x.kind === 'INSTALLMENT' ? x.interest.amount + x.capital.amount : 0n), 0n)),
-        allocations,
-        transactionIds: [],
-      });
-    const pays = [
-      pay(1, '2026-02-15', [{ kind: 'INSTALLMENT', purchaseId: 'p1', number: 1, interest: cop(24_000), capital: cop(36_000) }]),
-      pay(2, '2026-03-01', [
-        { kind: 'INSTALLMENT', purchaseId: 'p1', number: 1, interest: cop(0), capital: cop(64_000) },
-        { kind: 'INSTALLMENT', purchaseId: 'p1', number: 2, interest: cop(23_280), capital: cop(12_720) },
-      ]),
-    ];
-    const preview = paymentPreview(card(), [p1], pays, d('2026-03-10'), cop(500_000));
-    expect(flat(preview.allocations)).toEqual([
-      ['INSTALLMENT', 'p1', 2, 0n, 87_280n],
-      ['INSTALLMENT', 'p1', 3, 0n, 100_000n],
-      ['INSTALLMENT', 'p1', 4, 0n, 100_000n],
-      ['INSTALLMENT', 'p1', 5, 0n, 100_000n],
-      ['INSTALLMENT', 'p1', 6, 0n, 100_000n],
-      ['INSTALLMENT', 'p1', 7, 0n, 12_720n],
-    ]);
-    expect(preview.fees).toEqual([]);
-    expect(preview.purchases.map((p) => [p.purchaseId, p.interest.amount, p.capital.amount, p.extraCapital.amount])).toEqual([['p1', 0n, 500_000n, 0n]]);
-    expect(preview.extraCapital.amount).toBe(0n);
-    expect(preview.outcomes).toEqual([]);
+  type Preview = ReturnType<typeof paymentPreview>;
+  /** Manejo + Σ (comisión + interés + capital + adelanto) de cada compra: siempre el valor pagado. */
+  const shown = (pv: Preview): bigint =>
+    pv.fees.reduce((a, f) => a + f.amount.amount, 0n) +
+    pv.purchases.reduce((a, p) => a + p.commission.amount + p.interest.amount + p.capital.amount + p.advanceCapital.amount, 0n);
+  const payWith = (c: CreditCard, ps: CardPurchase[], paidOn: string, amount: number): CardPayment[] => [
+    createCardPayment({ id: 'x', cardId: 'c1', seq: 1, paidOn: d(paidOn), fromAccountId: 'a1', total: cop(amount),
+      allocations: allocate(c, ps, [], d(paidOn), amount), transactionIds: [] })];
+
+  it('380.000 el 1 dic: 5.000 de comisión, 125.000 de capital y 250.000 de adelanto del 18 ene y 18 feb', () => {
+    const pv = paymentPreview(nu(), [avance()], [], d('2026-12-01'), cop(380_000));
+    expect(pv.purchases).toEqual([{ purchaseId: 'av', commission: cop(5_000), interest: cop(0), capital: cop(125_000), advanceCapital: cop(250_000) }]);
+    expect(pv.advance.amount).toBe(250_000n);
+    expect(pv.advanceDueDates).toEqual([d('2027-01-18'), d('2027-02-18')]);
+    expect(shown(pv)).toBe(380_000n);
   });
 
-  it('pagar el máximo: todo va a cuotas (interés facturado y capital), sin opciones', () => {
+  it('sin plata de más no hay adelanto; el manejo va aparte', () => {
+    const pv = paymentPreview(feeCard, [p1, p2], [], on, cop(100_000));
+    expect(pv.advance.amount).toBe(0n);
+    expect(pv.advanceDueDates).toEqual([]);
+    expect(pv.fees.map((f) => [f.month, f.amount.amount])).toEqual([['2026-01', 26_000n]]);
+    expect(pv.purchases.map((p) => [p.purchaseId, p.commission.amount, p.interest.amount, p.capital.amount, p.advanceCapital.amount])).toEqual([
+      ['p1', 0n, 24_000n, 32_000n, 0n],
+      ['p2', 0n, 18_000n, 0n, 0n],
+    ]);
+    expect(shown(pv)).toBe(100_000n);
+  });
+
+  it('avance con comisión aún no facturada: la comisión sale en su línea y todo suma el pago', () => {
+    const pv = paymentPreview(nu(), [avance()], [], d('2026-11-10'), cop(5_000 + 40_000));
+    expect(pv.purchases).toEqual([{ purchaseId: 'av', commission: cop(5_000), interest: cop(0), capital: cop(0), advanceCapital: cop(40_000) }]);
+    expect(pv.advanceDueDates).toEqual([d('2026-12-18')]);
+    expect(shown(pv)).toBe(45_000n);
+  });
+
+  it('una cuota facturada con su capital ya adelantado: su interés va a intereses, sin fecha de adelanto en cero', () => {
+    // Tras 400.000 el 1 dic, el 5 ene lo debido es solo el interés de la cuota 2 (12.500); su capital ya se adelantó.
+    const av = avance({ monthlyRatePpm: 20_000 });
+    const pays = payWith(nu(), [av], '2026-12-01', 400_000);
+    const only = paymentPreview(nu(), [av], pays, d('2027-01-05'), cop(12_500));
+    expect(only.purchases).toEqual([{ purchaseId: 'av', commission: cop(0), interest: cop(12_500), capital: cop(0), advanceCapital: cop(0) }]);
+    expect(only.advance.amount).toBe(0n);
+    expect(only.advanceDueDates).toEqual([]);
+    const more = paymentPreview(nu(), [av], pays, d('2027-01-05'), cop(62_500));
+    expect(more.purchases).toEqual([{ purchaseId: 'av', commission: cop(0), interest: cop(12_500), capital: cop(0), advanceCapital: cop(50_000) }]);
+    expect(more.advanceDueDates).toEqual([d('2027-03-18')]);
+    expect(shown(more)).toBe(62_500n);
+  });
+
+  it('cuota con el interés ya fijado y aún no facturada: el interés va a intereses y el capital es adelanto', () => {
+    const pv = paymentPreview(nu({ cutDay: undefined }), [avance({ monthlyRatePpm: 20_000 })], [], d('2026-11-04'), cop(35_000));
+    expect(pv.purchases).toEqual([{ purchaseId: 'av', commission: cop(5_000), interest: cop(20_000), capital: cop(0), advanceCapital: cop(10_000) }]);
+    expect(pv.advanceDueDates).toEqual([d('2026-12-18')]);
+  });
+
+  it('pagar el máximo: todo cuadra y nada queda por pagar', () => {
     const all = maxPayment(card(), [p1], [], on);
-    const preview = paymentPreview(card(), [p1], [], on, all);
-    expect(preview.allocations.some((a) => a.kind === 'EXTRA')).toBe(false);
-    expect(preview.outcomes).toEqual([]);
-    expect(preview.purchases.map((p) => [p.purchaseId, p.interest.amount, p.capital.amount, p.extraCapital.amount])).toEqual([['p1', 46_000n, 1_200_000n, 0n]]);
-  });
-
-  it('sin plata de más no hay opciones; el manejo va aparte', () => {
-    const preview = paymentPreview(feeCard, [p1, p2], [], on, cop(100_000));
-    expect(preview.extraCapital.amount).toBe(0n);
-    expect(preview.outcomes).toEqual([]);
-    expect(preview.fees.map((f) => [f.month, f.amount.amount])).toEqual([['2026-01', 26_000n]]);
-    expect(preview.purchases.map((p) => [p.purchaseId, p.interest.amount, p.capital.amount])).toEqual([
-      ['p1', 24_000n, 32_000n],
-      ['p2', 18_000n, 0n],
-    ]);
+    const pv = paymentPreview(card(), [p1], [], on, all);
+    expect(pv.purchases.map((p) => [p.purchaseId, p.interest.amount, p.capital.amount, p.advanceCapital.amount])).toEqual([['p1', 46_000n, 200_000n, 1_000_000n]]);
+    expect(pv.advance.amount).toBe(1_000_000n);
+    expect(shown(pv)).toBe(all.amount);
   });
 });
 

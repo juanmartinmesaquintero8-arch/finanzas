@@ -1,10 +1,9 @@
 import { Money } from '../money/money';
 import { assertDomain } from '../shared/domain-validation.error';
-import { Allocation, CardPayment, createCardPayment, ExtraMode } from './card-payment';
+import { Allocation, CardPayment } from './card-payment';
 import { CardPurchase } from './card-purchase';
 import { beyondDue, cardDue, compareDue, DueItem, PurchaseBalance, purchaseBalances } from './card-due';
 import { CreditCard, YearMonth } from './credit-card';
-import { purchaseSchedule } from './purchase-schedule';
 
 export interface AllocateOptions {
   purchases: readonly PurchaseBalance[];
@@ -91,6 +90,10 @@ export function allocatePayment(due: readonly DueItem[], amount: Money, options:
   return [...out.values()];
 }
 
+/**
+ * @deprecated Ya no hay opciones para la plata de más (siempre es adelanto). Se conserva solo mientras la app
+ * (apps/mobile) deja de usarlo; `paymentPreview` ya no lo produce.
+ */
 export interface PaymentOutcome {
   /** Cuotas que quedarían por pagar. */
   remainingInstallments: number;
@@ -103,22 +106,19 @@ export interface PaymentOutcome {
 export interface PaymentPreview {
   allocations: Allocation[];
   fees: { month: YearMonth; amount: Money }[];
-  purchases: { purchaseId: string; interest: Money; capital: Money; extraCapital: Money }[];
-  extraCapital: Money;
-  /** Por cada compra que recibe plata de más: cómo quedaría terminando antes y bajando la cuota. */
-  outcomes: { purchaseId: string; SHORTEN: PaymentOutcome; LOWER: PaymentOutcome }[];
+  /** Por compra: `capital` es el de lo debido y `advanceCapital` el que adelanta cuotas aún no debidas. */
+  purchases: { purchaseId: string; commission: Money; interest: Money; capital: Money; advanceCapital: Money }[];
+  /** Capital de cuotas que aún no están en lo debido. */
+  advance: Money;
+  /** Vencimientos de las cuotas adelantadas, sin repetir y en orden. */
+  advanceDueDates: Date[];
 }
 
-function outcome(purchase: CardPurchase, payments: readonly CardPayment[], cutDay: number | undefined, on: Date, currency: string): PaymentOutcome {
-  const pending = purchaseSchedule(purchase, payments, cutDay, on).filter((r) => r.remaining.isPositive());
-  return {
-    remainingInstallments: pending.length,
-    nextInstallment: pending[0]?.remaining ?? Money.zero(currency),
-    lastDueDate: pending[pending.length - 1]?.dueDate ?? null,
-  };
-}
-
-/** Desglose de un pago antes de confirmarlo: por compra, por manejo y, si hay plata de más, las dos opciones. */
+/**
+ * Desglose de un pago antes de confirmarlo: manejo aparte y, por compra, comisión, interés, capital debido y adelanto.
+ * Una parte de cuota es adelanto solo si lleva capital y esa cuota no tiene capital en lo debido (`cardDue`);
+ * su interés, si lo hay, va siempre a intereses. Fees + Σ de las líneas de cada compra = el valor pagado.
+ */
 export function paymentPreview(
   card: CreditCard,
   purchases: readonly CardPurchase[],
@@ -127,64 +127,45 @@ export function paymentPreview(
   amount: Money,
 ): PaymentPreview {
   const currency = amount.currency;
+  const zero = Money.zero(currency);
   const balances = purchaseBalances(card, purchases, payments, on);
-  const allocations = allocatePayment(cardDue(card, purchases, payments, on), amount, { purchases: balances });
+  const due = cardDue(card, purchases, payments, on);
+  const allocations = allocatePayment(due, amount, { purchases: balances });
+  const dueCapital = new Set<string>(due.filter((i) => i.kind === 'CAPITAL').map((i) => `${i.purchaseId}:${i.number}`));
+  const dueDates = new Map<string, Date>(balances.flatMap((b) => b.schedule.map((r) => [`${b.purchase.id}:${r.number}`, r.dueDate] as const)));
 
   const fees: PaymentPreview['fees'] = [];
   const byPurchase = new Map<string, PaymentPreview['purchases'][number]>();
   const entry = (purchaseId: string) => {
     let e = byPurchase.get(purchaseId);
     if (!e) {
-      e = { purchaseId, interest: Money.zero(currency), capital: Money.zero(currency), extraCapital: Money.zero(currency) };
+      e = { purchaseId, commission: zero, interest: zero, capital: zero, advanceCapital: zero };
       byPurchase.set(purchaseId, e);
     }
     return e;
   };
+  const advanceDates = new Map<number, Date>();
   for (const a of allocations) {
     if (a.kind === 'FEE') fees.push({ month: a.month, amount: a.amount });
-    else if (a.kind === 'EXTRA') entry(a.purchaseId).extraCapital = entry(a.purchaseId).extraCapital.add(a.capital);
+    else if (a.kind === 'COMMISSION') entry(a.purchaseId).commission = entry(a.purchaseId).commission.add(a.amount);
     else if (a.kind === 'INSTALLMENT') {
       const e = entry(a.purchaseId);
+      const key = `${a.purchaseId}:${a.number}`;
       e.interest = e.interest.add(a.interest);
-      e.capital = e.capital.add(a.capital);
+      if (a.capital.isPositive() && !dueCapital.has(key)) {
+        e.advanceCapital = e.advanceCapital.add(a.capital);
+        const date = dueDates.get(key)!;
+        advanceDates.set(date.getTime(), date);
+      } else e.capital = e.capital.add(a.capital);
     }
   }
 
-  const extras = allocations.filter((a): a is Extract<Allocation, { kind: 'EXTRA' }> => a.kind === 'EXTRA');
-  const own = payments.filter((p) => p.cardId === card.id);
-  const simulate = (extraMode: ExtraMode): CardPayment[] => [
-    ...own,
-    createCardPayment({
-      id: 'preview',
-      cardId: card.id,
-      seq: own.reduce((max, p) => Math.max(max, p.seq), 0) + 1,
-      paidOn: on,
-      fromAccountId: card.paymentAccountId,
-      total: amount,
-      allocations,
-      extraMode,
-      transactionIds: [],
-    }),
-  ];
-  const outcomes: PaymentPreview['outcomes'] = [];
-  if (extras.length > 0) {
-    const shorten = simulate('SHORTEN');
-    const lower = simulate('LOWER');
-    for (const extra of extras) {
-      const purchase = balances.find((b) => b.purchase.id === extra.purchaseId)!.purchase;
-      outcomes.push({
-        purchaseId: purchase.id,
-        SHORTEN: outcome(purchase, shorten, card.cutDay, on, currency),
-        LOWER: outcome(purchase, lower, card.cutDay, on, currency),
-      });
-    }
-  }
-
+  const list = [...byPurchase.values()];
   return {
     allocations,
     fees,
-    purchases: [...byPurchase.values()],
-    extraCapital: Money.sum(extras.map((e) => e.capital), currency),
-    outcomes,
+    purchases: list,
+    advance: Money.sum(list.map((p) => p.advanceCapital), currency),
+    advanceDueDates: [...advanceDates.entries()].sort(([x], [y]) => x - y).map(([, date]) => date),
   };
 }
