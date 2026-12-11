@@ -323,3 +323,26 @@ describe('purchaseSchedule exige el día de hoy', () => {
     expect('computeSchedule' in domain).toBe(false);
   });
 });
+
+describe('capitalAdvanced: capital pagado cuando la cuota aún no estaba facturada', () => {
+  const advanced = (s: ScheduledInstallment[]) => s.map((r) => r.capitalAdvanced.amount);
+
+  it('sin pagos es cero en todas las cuotas', () => {
+    expect(advanced(computeSchedule(make(), [], undefined, d('2026-02-01'), 15))).toEqual(Array(12).fill(0n));
+  });
+
+  it('la cuota facturada no cuenta; la del corte siguiente sí', () => {
+    // 1 feb: la cuota 1 (corte 10 ene, vence 15 feb) ya está facturada; la 2 (corte 15 feb) aún no.
+    const pays = [pay(1, d('2026-02-01'), [inst(1, 24_000, 100_000), inst(2, 0, 100_000)])];
+    expect(advanced(computeSchedule(make(), pays, undefined, d('2026-02-01'), 15)).slice(0, 3)).toEqual([0n, 100_000n, 0n]);
+  });
+
+  it('corte pasado pero vence después de la próxima fecha de pago: es adelanto (misma regla que el reparto)', () => {
+    // Corte de la cuota 1 = compra (10 ene); vence el 15 mar, después del 15 feb.
+    const purchase = make({ firstDueDate: d('2026-03-15') });
+    const pays = [pay(1, d('2026-02-01'), [inst(1, 0, 100_000)])];
+    expect(advanced(computeSchedule(purchase, pays, undefined, d('2026-02-01'), 15))[0]).toBe(100_000n);
+    // Sin el día de pago de la tarjeta se usa el de la compra: mismo resultado.
+    expect(advanced(purchaseSchedule(purchase, pays, undefined, d('2026-02-01')))[0]).toBe(100_000n);
+  });
+});
