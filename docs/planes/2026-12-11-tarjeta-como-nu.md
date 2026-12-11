@@ -76,7 +76,7 @@ Estos son los casos que más pueden fallarle al dueño y que las pruebas normale
 
 Contenido: dominio, reparto, compromisos del Saldo Real, guardado y copia de seguridad v6.
 
-### Tarea 1.1: Comisión en la compra
+### Task 1.1: Comisión en la compra
 
 **Files**
 - Modify: `packages/domain/src/card/card-purchase.ts`
@@ -118,7 +118,7 @@ it('se conserva en markPaid, undoLastPayment, close y toProps (no se pierde al g
 - [ ] **Correr y ver que pasan**, más toda la suite de domain: `pnpm --filter @finanzas/domain test`.
 - [ ] **Commit:** `feat(tarjetas): la compra puede tener comisión, de 0 hasta su monto`
 
-### Tarea 1.2: Parte `COMMISSION` del pago y lo que falta de la comisión
+### Task 1.2: Parte `COMMISSION` del pago y lo que falta de la comisión
 
 **Files**
 - Modify: `packages/domain/src/card/card-payment.ts`
@@ -192,7 +192,7 @@ const avance = (o = {}) => CardPurchase.create({ id: 'av', cardId: 'c1', descrip
 - [ ] **Correr y ver que pasan** (toda la suite de domain).
 - [ ] **Commit:** `feat(tarjetas): parte del pago para la comisión y cuánto falta de ella`
 
-### Tarea 1.3: Lo debido, pago total y compromisos con comisión
+### Task 1.3: Lo debido, pago total y compromisos con comisión
 
 **Files**
 - Modify: `packages/domain/src/card/card-due.ts`
@@ -257,7 +257,7 @@ it('Saldo Real: la comisión el 18 dic por 5.000, antes de la cuota 1/8', () => 
 - [ ] **Correr y ver que pasan** (toda la suite de domain).
 - [ ] **Commit:** `feat(tarjetas): la comisión entra en lo debido, el pago total y el Saldo Real en su fecha`
 
-### Tarea 1.4: Reparto con comisión y adelanto de cuotas (sin plata de más `EXTRA`)
+### Task 1.4: Reparto con comisión y adelanto de cuotas (sin plata de más `EXTRA`)
 
 **Files**
 - Modify: `packages/domain/src/card/payment-allocation.ts`
@@ -355,7 +355,7 @@ it('REVIEW 3: pagos viejos EXTRA SHORTEN/LOWER se leen igual y un pago nuevo enc
 - [ ] **Correr y ver que pasan** (toda la suite de domain).
 - [ ] **Commit:** `feat(tarjetas): la plata de más adelanta las próximas cuotas de capital por fecha, sin preguntar`
 
-### Tarea 1.5: Desglose del pago y resumen de la tarjeta (`cardStatement`)
+### Task 1.5: Desglose del pago y resumen de la tarjeta (`cardStatement`)
 
 **Files**
 - Modify: `packages/domain/src/card/payment-allocation.ts`
@@ -431,7 +431,7 @@ it('propiedad: minimumPayment siempre es Σ cardDue', () => { /* bucle con el ge
 - [ ] **Correr y ver que pasan** (toda la suite de domain).
 - [ ] **Commit:** `feat(tarjetas): resumen de la tarjeta como el extracto y desglose con adelanto`
 
-### Tarea 1.6: Guardado en el teléfono (sin subir la versión del almacén)
+### Task 1.6: Guardado en el teléfono (sin subir la versión del almacén)
 
 **Files**
 - Modify: `apps/mobile/src/data/database.ts`
@@ -462,7 +462,7 @@ it('writeCardPaymentEvent responde "changed" si la comisión de una compra cambi
 - [ ] **Correr y ver que pasan:** `pnpm --filter @finanzas/mobile test src/data`
 - [ ] **Commit:** `feat(datos): la compra guarda su comisión y el pago su parte de comisión, sin cambiar la versión del almacén`
 
-### Tarea 1.7: Servicio: compras con comisión
+### Task 1.7: Servicio: compras con comisión
 
 **Files**
 - Modify: `apps/mobile/src/application/card-service.ts`
@@ -506,7 +506,7 @@ it('pagar cuota y liquidar del sistema anterior se rechazan si la compra debe co
 - [ ] **Correr y ver que pasan**, más toda la suite de mobile: `pnpm --filter @finanzas/mobile test`.
 - [ ] **Commit:** `feat(tarjetas): registrar compras y avances con comisión`
 
-### Tarea 1.8: Servicio: pagar con comisión y adelanto, sin preguntas
+### Task 1.8: Servicio: pagar con comisión y adelanto, sin preguntas
 
 **Files**
 - Modify: `apps/mobile/src/application/card-service.ts`
@@ -565,7 +565,7 @@ it('el 5 ene, con 2 y 3 adelantadas, lo de este mes es 0 y el máximo 625.000', 
 - [ ] **Correr y ver que pasan:** `pnpm --filter @finanzas/mobile test`.
 - [ ] **Commit:** `feat(tarjetas): pagar la tarjeta abona la comisión y adelanta cuotas sin preguntar`
 
-### Tarea 1.9: Copia de seguridad v6
+### Task 1.9: Copia de seguridad v6
 
 **Files**
 - Modify: `apps/mobile/src/application/backup.ts`
@@ -597,7 +597,7 @@ it('una parte COMMISSION en una copia v5 no es válida', () => { /* versión 5 �
 - [ ] **Correr y ver que pasan**, más todas las copias: `pnpm --filter @finanzas/mobile test src/application/backup`. Las pruebas de v1 a v5 siguen en verde sin cambios, salvo `file(6)` → `file(7)`.
 - [ ] **Commit:** `feat(datos): copia de seguridad v6 con la comisión de las compras y de los pagos`
 
-### Tarea 1.10: Verificación final de la rama 1
+### Task 1.10: Verificación final de la rama 1
 
 - [ ] `pnpm -r --workspace-concurrency=1 test`. Revisar el resultado **de cada paquete** (domain, ui, mobile, api, web), no solo la última línea.
 - [ ] Chequeo de tipos:
@@ -614,7 +614,7 @@ it('una parte COMMISSION en una copia v5 no es válida', () => { /* versión 5 �
 
 Contenido: pantallas. Sale de `main` con la rama 1 ya unida.
 
-### Tarea 2.1: Resumen de la tarjeta en pantalla
+### Task 2.1: Resumen de la tarjeta en pantalla
 
 **Files**
 - Modify: `packages/ui/src/lib/types.ts`
@@ -675,7 +675,7 @@ it('sin corte no hay periodo; sin statement no hay extracto ni botón de pagar',
 - [ ] **Correr y ver que pasan:** `pnpm --filter @finanzas/ui test && pnpm --filter @finanzas/mobile test`.
 - [ ] **Commit:** `feat(tarjetas): la tarjeta muestra su extracto con pago mínimo y pago total`
 
-### Tarea 2.2: Cuota de cada compra solo de capital
+### Task 2.2: Cuota de cada compra solo de capital
 
 **Files**
 - Modify: `apps/mobile/src/application/card-service.ts` (`toPurchaseView`, `purchaseFields`, `nextDue`)
@@ -709,7 +709,7 @@ it('vencida: "Vencida el 18 dic: $125.000"', () => { /* today '2026-12-20' */ })
 - [ ] **Correr y ver que pasan** (ui y mobile completas).
 - [ ] **Commit:** `feat(tarjetas): cada compra muestra su cuota solo de capital, como el extracto`
 
-### Tarea 2.3: Pagar tarjeta con tres opciones y sin preguntas
+### Task 2.3: Pagar tarjeta con tres opciones y sin preguntas
 
 **Files**
 - Modify: `packages/ui/src/lib/types.ts`
@@ -764,7 +764,7 @@ it('payCard se llama sin mode ni extraPurchaseId', async () => { /* expect(api.p
 - [ ] **Correr y ver que pasan:** ui y mobile completas, más `pnpm --filter @finanzas/ui typecheck`.
 - [ ] **Commit:** `feat(tarjetas): Pagar tarjeta con pago mínimo, pago total u otro valor, y la plata de más como adelanto`
 
-### Tarea 2.4: Formulario de compra con "Es un avance" y confirmación solo de capital
+### Task 2.4: Formulario de compra con "Es un avance" y confirmación solo de capital
 
 **Files**
 - Modify: `packages/ui/src/components/PurchaseForm.tsx`
@@ -812,7 +812,7 @@ it('sin la casilla, la compra no lleva comisión', async () => { /* commission u
 - [ ] **Correr y ver que pasan** (ui y mobile).
 - [ ] **Commit:** `feat(tarjetas): registrar un avance con su comisión y confirmar las cuotas solo de capital`
 
-### Tarea 2.5: E2E del avance, pagar y deshacer en navegador real
+### Task 2.5: E2E del avance, pagar y deshacer en navegador real
 
 **Files**
 - Modify: `apps/mobile/e2e/csp-offline.spec.ts`
@@ -843,7 +843,7 @@ it('sin la casilla, la compra no lleva comisión', async () => { /* commission u
 - [ ] **Corregir lo que falle** y correr hasta que pase.
 - [ ] **Commit:** `test(tarjetas): e2e del avance con comisión, adelanto y deshacer en navegador real`
 
-### Tarea 2.6: Verificación final de la rama 2
+### Task 2.6: Verificación final de la rama 2
 
 - [ ] `pnpm -r --workspace-concurrency=1 test`. Revisar el resultado de **cada paquete**.
 - [ ] Chequeo de tipos:
