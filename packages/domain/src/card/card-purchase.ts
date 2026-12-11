@@ -17,6 +17,8 @@ export interface CardPurchaseProps {
   /** Tasa mensual en ppm copiada al crear la compra (0 = sin interés). */
   monthlyRatePpm: number;
   paidInstallments: number;
+  /** Comisión cobrada en la compra (adelanto); de 0 hasta el monto. Por defecto 0. */
+  commission?: Money;
   closedOn?: Date;
   /** Día de pago de la tarjeta al crear la compra (1-31); mantiene el 29-31 aunque la primera fecha caiga en fin de mes corto. */
   dueDayAnchor?: number;
@@ -38,6 +40,7 @@ export class CardPurchase {
     readonly firstDueDate: Date,
     readonly monthlyRatePpm: number,
     readonly paidInstallments: number,
+    readonly commission: Money,
     readonly category?: string,
     readonly closedOn?: Date,
     readonly dueDayAnchor?: number,
@@ -67,6 +70,9 @@ export class CardPurchase {
       Number.isInteger(props.paidInstallments) && props.paidInstallments >= 0 && props.paidInstallments <= props.installments,
       'Las cuotas pagadas deben ir de 0 al total de cuotas',
     );
+    const commission = props.commission ?? Money.zero(props.amount.currency);
+    assertDomain(!commission.isNegative(), 'La comisión no puede ser negativa');
+    assertDomain(!commission.greaterThan(props.amount), 'La comisión no puede ser mayor que el monto de la compra');
     let closedOn: Date | undefined;
     if (props.closedOn !== undefined) {
       assertValidDate(props.closedOn, 'La fecha de cierre no es válida');
@@ -82,6 +88,7 @@ export class CardPurchase {
       firstDueDate,
       props.monthlyRatePpm,
       props.paidInstallments,
+      commission,
       props.category?.trim() || undefined,
       closedOn,
       props.dueDayAnchor,
@@ -128,6 +135,7 @@ export class CardPurchase {
       firstDueDate: this.firstDueDate,
       monthlyRatePpm: this.monthlyRatePpm,
       paidInstallments: this.paidInstallments,
+      commission: this.commission,
       closedOn: this.closedOn,
       dueDayAnchor: this.dueDayAnchor,
     };

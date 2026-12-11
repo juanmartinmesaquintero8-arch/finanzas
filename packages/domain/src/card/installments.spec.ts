@@ -208,7 +208,7 @@ describe('cardDebt', () => {
     expect(cardDebt([a, b]).amount).toBe(1_000_000n + 100n);
   });
   it('no mezcla monedas', () => {
-    const usd = CardPurchase.create({ ...make().toProps(), id: 'u', amount: Money.of(5, 'USD') });
+    const usd = CardPurchase.create({ ...make().toProps(), id: 'u', amount: Money.of(5, 'USD'), commission: Money.zero('USD') });
     expect(() => cardDebt([make(), usd])).toThrow();
   });
   it('no suma compras cerradas ni pagadas', () => {
