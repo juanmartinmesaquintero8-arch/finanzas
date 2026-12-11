@@ -9,3 +9,4 @@ export { purchaseSchedule, type ScheduledInstallment } from './purchase-schedule
 export * from './card-due';
 export * from './payment-allocation';
 export { commissionOwed } from './commission';
+export { cardStatement, type CardStatement } from './card-statement';

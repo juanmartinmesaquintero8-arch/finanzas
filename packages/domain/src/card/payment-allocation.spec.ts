@@ -4,10 +4,10 @@ import { CardPurchase, CardPurchaseProps } from './card-purchase';
 import { Allocation, allocationAmount, CardPayment, createCardPayment, ExtraMode } from './card-payment';
 import { cardCommitmentsWithPayments, cardDebtWithPayments, cardDue, maxPayment, purchaseBalances } from './card-due';
 import { CreditCard, CreditCardProps } from './credit-card';
-import { firstDueDateFor } from './installments';
 import { allocatePayment, paymentPreview } from './payment-allocation';
 import { computeSchedule } from './purchase-schedule';
 import { avance, nu } from './nu.fixtures';
+import { fixedRandom, nextPaymentDay, randomCardScenario, randomPaymentAmount } from './card-scenarios.fixtures';
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
 const cop = (n: bigint | number) => Money.of(n, 'COP');
@@ -261,50 +261,22 @@ describe('paymentPreview', () => {
 });
 
 describe('propiedades del reparto (simulación con generador fijo)', () => {
-  let seed = 135792468n;
-  const next = (max: bigint): bigint => {
-    seed = (seed * 6364136223846793005n + 1442695040888963407n) % (1n << 64n);
-    return (seed >> 11n) % max;
-  };
-  const pick = <T,>(xs: readonly T[]): T => xs[Number(next(BigInt(xs.length)))];
-  const amounts = [1n, 5n, 71n, 1_200_000n, 9_007_199_254_740_993n, 10n ** 20n + 7n];
-  const counts = [1, 2, 3, 12, 72];
-  const rates = [0, 1, 20_000, 100_000];
-
   it('suma exacta, nunca EXTRA, el plan no cambia, capital pagado ≤ D, comisión pagada ≤ comisión y todo cuadra con el estado', () => {
+    const rand = fixedRandom(135792468n);
     let steps = 0;
     for (let scenario = 0; scenario < 120; scenario++) {
-      const dueDay = Number(next(31n)) + 1;
-      let cutDay: number | undefined;
-      if (next(2n) === 0n) {
-        cutDay = Number(next(31n)) + 1;
-        if (cutDay === dueDay) cutDay = (cutDay % 31) + 1;
-      }
-      const c = card({ dueDay, cutDay, fee: next(3n) === 0n ? { kind: 'FIXED_MONTHLY', amount: cop(26_000) } : { kind: 'NONE' } });
-      const purchases = Array.from({ length: Number(next(3n)) + 1 }, (_, i) => {
-        const purchaseDate = new Date(Date.UTC(2026, 0, Number(next(28n)) + 1));
-        const amount = pick(amounts);
-        return make({
-          id: `p${i}`,
-          amount,
-          commission: next(2n) === 0n ? cop(next(amount + 1n)) : undefined,
-          installments: pick(counts),
-          monthlyRatePpm: pick(rates),
-          purchaseDate,
-          firstDueDate: firstDueDateFor(purchaseDate, dueDay, cutDay),
-          dueDayAnchor: dueDay,
-        });
-      });
+      const { card: c, purchases } = randomCardScenario(rand);
+      const cutDay = c.cutDay;
       const payments: CardPayment[] = [];
       let day = d('2026-02-01');
       for (let step = 0; step < 14; step++) {
-        day = addDaysUTC(day, Number(next(40n)) + 1);
+        day = nextPaymentDay(rand, day);
         const due = cardDue(c, purchases, payments, day);
         const balances = purchaseBalances(c, purchases, payments, day);
         const max = maxPayment(c, purchases, payments, day).amount;
         if (max === 0n) break;
         const dueSum = due.reduce((a, x) => a + x.amount.amount, 0n);
-        const amount = pick([1n, max, dueSum > 0n ? dueSum : 1n, next(max) + 1n, dueSum > 0n ? next(dueSum) + 1n : 1n]);
+        const amount = randomPaymentAmount(rand, dueSum, max);
         const allocations = allocatePayment(due, cop(amount), { purchases: balances });
         expect(allocations.some((a) => a.kind === 'EXTRA')).toBe(false);
         const before = new Map(purchases.map((p) => [p.id, computeSchedule(p, payments, cutDay)]));
@@ -332,6 +304,11 @@ describe('propiedades del reparto (simulación con generador fijo)', () => {
         expect(cardDebtWithPayments([c], purchases, payments).amount).toBe(pending);
         const commitments = cardCommitmentsWithPayments([c], purchases, payments, day, addDaysUTC(day, 3000));
         expect(commitments.every((x) => x.amount.isPositive())).toBe(true);
+        if (amount === max) {
+          // Pago total: no queda nada por pagar hoy ni después de las compras (solo manejos futuros).
+          expect(maxPayment(c, purchases, payments, day).amount).toBe(0n);
+          expect(cardDue(c, purchases, payments, addDaysUTC(day, 3000)).filter((i) => i.kind !== 'FEE')).toEqual([]);
+        }
         steps++;
       }
     }
