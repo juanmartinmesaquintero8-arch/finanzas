@@ -38,7 +38,7 @@ Cómo lo hace Nu (cifras de ejemplo):
 - Cada compra muestra su cuota **solo de capital**, igual todos los meses.
 - Los intereses, la cuota de manejo y las comisiones se muestran aparte, a nivel de tarjeta, como en el extracto.
 - "Pagar tarjeta" ofrece **Pago mínimo**, **Pago total** y **Otro valor**.
-- La plata de más va a la deuda general **sin preguntar** a qué compra ni cómo recalcular.
+- La plata de más va a la deuda general **sin preguntar**, y se descuenta del próximo pago (ver §6.3).
 - **Comisiones**: al registrar una compra o un avance se puede poner una comisión, que se cobra completa en el
   siguiente pago.
 
@@ -103,12 +103,19 @@ Pago total              $…          lo más que se puede pagar hoy (maxPayment
   llenan el monto; se puede corregir.
 - Se mantienen cuenta, fecha del pago, el desglose antes de confirmar, la firma contra cambios, el identificador
   contra doble toque y "Deshacer último pago de la tarjeta".
-- El desglose ya **no pregunta** a qué compra va la plata de más ni si se termina antes o se baja la cuota. Se
-  aplica sola:
-  - destino: la regla actual (la compra con mayor tasa, luego la más antigua; si se cierra, el resto pasa a la
-    siguiente);
-  - forma: **terminar antes** (la misma cuota de capital, menos cuotas). La cuota de capital nunca sube.
-- El desglose dice en una línea a qué compras se abonó la plata de más, para que el dueño lo vea.
+- El desglose ya **no pregunta** a qué compra va la plata de más ni si se termina antes o se baja la cuota.
+- **La plata de más es un adelanto del próximo pago**, como en Nu (corrección del dueño, 2026-12-11): se abona a
+  la deuda en general y se descuenta del próximo pago, así que ese mes se paga menos. En el extracto de Nu se
+  ve así: "Abonaste $150.000 → $80.000 a tu pago mínimo, $70.000 a tu pago total".
+  - Se abona a las **próximas cuotas de capital** de todas las compras, por fecha de vencimiento: primero todas
+    las del mes siguiente, luego las del otro, y así. En la misma fecha, de la compra más antigua a la más nueva.
+  - El plan de cada compra **no se recorta ni se recalcula**: siguen las mismas cuotas y fechas. Las cuotas
+    adelantadas quedan pagadas en todo o en parte, así que el **pago mínimo de ese mes baja** en lo adelantado.
+  - Como baja el capital debido, el interés de los cortes siguientes baja solo (el cálculo actual ya lo hace).
+  - No se adelantan cuotas de manejo ni intereses futuros: aún no existen.
+  - El resumen muestra "Adelanto aplicado −$…" en el mes en que se descuenta, y el desglose del pago dice en una
+    línea "$… quedan como adelanto del pago del 18 ene".
+- Pagar más que el pago total sigue sin permitirse (la app no maneja saldo a favor).
 - Los pagos ya guardados con "bajar la cuota" o con otra compra elegida se siguen respetando tal como quedaron.
 
 ### 6.4 Comisiones
@@ -118,7 +125,7 @@ Pago total              $…          lo más que se puede pagar hoy (maxPayment
 - Se debe completa en la **primera fecha de pago** de la compra (junto con la cuota 1), como en Nu. No genera interés.
 - Reparto de un pago: lo vencido de lo más antiguo a lo más nuevo, y en la misma fecha **manejo, comisión,
   interés, capital**; luego lo del periodo en el mismo orden; luego las comisiones aún no cobradas (ver abajo);
-  luego la plata de más a capital.
+  luego la plata de más como adelanto de las próximas cuotas (§6.3).
 - Movimiento al pagarla: un gasto en la categoría "Intereses y manejo" con la descripción
   `<compra> (comisión)`. Deshacer el pago lo quita, como a los demás.
 - Entra en los compromisos del Saldo Real Disponible en su fecha, como una cuota.
@@ -130,7 +137,7 @@ Pago total              $…          lo más que se puede pagar hoy (maxPayment
   desde el día de la compra, como en Nu ("Pago total: tu deuda hasta hoy"). Por eso:
   - **Pago total** la incluye aunque su fecha de pago no haya llegado; el **pago mínimo** solo cuando ya entró
     en un extracto (vencida o del periodo).
-  - Reparto: después de lo del periodo y **antes** de la plata de más a capital, se pagan las comisiones aún no
+  - Reparto: después de lo del periodo y **antes** del adelanto de cuotas, se pagan las comisiones aún no
     cobradas, de la compra más antigua a la más nueva.
   - Una compra no cuenta como "pagada por completo" ni se cierra mientras deba su comisión.
 - **Compra registrada con cuotas ya pagadas (> 0)** (decisión de implementación): su comisión se da por pagada,
@@ -147,7 +154,7 @@ Pago total              $…          lo más que se puede pagar hoy (maxPayment
 
 | # | Rama | Entrega | Se prueba primero |
 |---|---|---|---|
-| 1 | `feat/tarjeta-comision` | Comisión en el dominio, el reparto, los compromisos, el guardado y la copia v6 | Sin comisión todo idéntico a hoy. Orden manejo → comisión → interés → capital. Sumas exactas. Copias v1–v5 se recuperan |
+| 1 | `feat/tarjeta-comision-adelanto` | Comisión y adelanto de cuotas en el dominio, el reparto, los compromisos, el guardado y la copia v6 | Sin comisión ni plata de más todo idéntico a hoy. Orden manejo → comisión → interés → capital → comisiones no cobradas → adelanto por fecha. El adelanto baja el pago mínimo siguiente sin cambiar fechas ni número de cuotas. Pagos viejos con "terminar antes"/"bajar cuota" se siguen leyendo igual. Sumas exactas. Copias v1–v5 se recuperan |
 | 2 | `feat/tarjeta-extracto` | Resumen de la tarjeta, cuota solo capital en cada compra, Pagar con tres opciones y sin preguntas, campo de comisión en el formulario | Pago mínimo = suma de líneas. El caso del avance: 8 × $125.000 + $5.000 en la primera fecha. Flujo pagar y deshacer en navegador real |
 
 ## 9. Lo que queda a quien construye
