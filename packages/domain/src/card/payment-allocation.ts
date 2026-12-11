@@ -7,8 +7,6 @@ import { CreditCard, YearMonth } from './credit-card';
 import { purchaseSchedule } from './purchase-schedule';
 
 export interface AllocateOptions {
-  /** Compra que recibe primero la plata de más. Si no se da: mayor tasa, luego la más antigua, luego el id. */
-  extraPurchaseId?: string;
   purchases: readonly PurchaseBalance[];
 }
 
@@ -17,31 +15,28 @@ function pesos(amount: bigint): string {
   return `$${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
 }
 
-function extraOrder(balances: readonly PurchaseBalance[], extraPurchaseId?: string): PurchaseBalance[] {
-  const sorted = [...balances].sort(
-    (a, b) =>
-      b.purchase.monthlyRatePpm - a.purchase.monthlyRatePpm ||
-      a.purchase.purchaseDate.getTime() - b.purchase.purchaseDate.getTime() ||
-      a.purchase.id.localeCompare(b.purchase.id),
-  );
-  if (extraPurchaseId === undefined) return sorted;
-  const chosen = sorted.findIndex((b) => b.purchase.id === extraPurchaseId);
-  assertDomain(chosen >= 0, 'La compra elegida no está en esta tarjeta.');
-  return [sorted[chosen], ...sorted.slice(0, chosen), ...sorted.slice(chosen + 1)];
-}
+/** La compra más antigua primero; en empate, su id. */
+const byPurchase = (a: PurchaseBalance, b: PurchaseBalance): number =>
+  a.purchase.purchaseDate.getTime() - b.purchase.purchaseDate.getTime() || a.purchase.id.localeCompare(b.purchase.id);
 
 /**
- * Reparte un pago: 1) lo vencido, del más antiguo al más nuevo; 2) lo del periodo, en el mismo orden
- * (en la misma fecha: manejo, interés, capital; luego la compra más antigua y su id); 3) la plata de más,
- * que pasa a la siguiente compra si cierra una. Las partes suman exactamente el pago.
+ * Reparte un pago, sin preguntar nada:
+ * 1) lo debido (`cardDue`): lo vencido y lo del periodo por fecha; en la misma fecha manejo, comisión, interés,
+ *    capital; luego la compra más antigua y su id;
+ * 2) la comisión aún no facturada, de la compra más antigua a la más nueva;
+ * 3) el adelanto: el capital de las próximas cuotas (`advanceRows`) por fecha, compra más antigua, id y número.
+ * Nunca produce `EXTRA`: las cuotas no cambian de fecha, número ni capital. Las partes suman exactamente el pago.
  */
 export function allocatePayment(due: readonly DueItem[], amount: Money, options: AllocateOptions): Allocation[] {
   assertDomain(amount.isPositive(), 'El pago debe ser mayor que cero.');
   const currency = amount.currency;
-  const max = Money.sum([...due.map((i) => i.amount), ...options.purchases.map((b) => b.extraCapacity)], currency);
+  const max = Money.sum(
+    [...due.map((i) => i.amount), ...options.purchases.flatMap((b) => [b.unbilledCommission, b.extraCapacity])],
+    currency,
+  );
   assertDomain(!amount.greaterThan(max), `El máximo que puedes pagar es ${pesos(max.amount)}.`);
-  const order = extraOrder(options.purchases, options.extraPurchaseId);
 
+  const zero = Money.zero(currency);
   const out = new Map<string, Allocation>();
   let rest = amount.amount;
   const take = (available: bigint): bigint => {
@@ -49,7 +44,19 @@ export function allocatePayment(due: readonly DueItem[], amount: Money, options:
     rest -= part;
     return part;
   };
+  const addCommission = (purchaseId: string, part: Money): void => {
+    const key = `C:${purchaseId}`;
+    const prev = out.get(key);
+    out.set(key, { kind: 'COMMISSION', purchaseId, amount: prev?.kind === 'COMMISSION' ? prev.amount.add(part) : part });
+  };
+  const addInstallment = (purchaseId: string, number: number, interest: Money, capital: Money): void => {
+    const key = `I:${purchaseId}:${number}`;
+    const prev = out.get(key);
+    const base = prev?.kind === 'INSTALLMENT' ? prev : { interest: zero, capital: zero };
+    out.set(key, { kind: 'INSTALLMENT', purchaseId, number, interest: base.interest.add(interest), capital: base.capital.add(capital) });
+  };
 
+  // 1) Lo debido.
   const purchaseDates = new Map(options.purchases.map((b) => [b.purchase.id, b.purchase.purchaseDate.getTime()]));
   for (const item of [...due].sort(compareDue(purchaseDates))) {
     if (rest === 0n) break;
@@ -58,24 +65,26 @@ export function allocatePayment(due: readonly DueItem[], amount: Money, options:
       const key = `F:${item.month}`;
       const prev = out.get(key);
       out.set(key, { kind: 'FEE', month: item.month!, amount: prev?.kind === 'FEE' ? prev.amount.add(part) : part });
-      continue;
-    }
-    const key = `I:${item.purchaseId}:${item.number}`;
-    const prev = out.get(key);
-    const base = prev?.kind === 'INSTALLMENT' ? prev : { interest: Money.zero(currency), capital: Money.zero(currency) };
-    out.set(key, {
-      kind: 'INSTALLMENT',
-      purchaseId: item.purchaseId!,
-      number: item.number!,
-      interest: item.kind === 'INTEREST' ? base.interest.add(part) : base.interest,
-      capital: item.kind === 'CAPITAL' ? base.capital.add(part) : base.capital,
-    });
+    } else if (item.kind === 'COMMISSION') addCommission(item.purchaseId!, part);
+    else if (item.kind === 'INTEREST') addInstallment(item.purchaseId!, item.number!, part, zero);
+    else addInstallment(item.purchaseId!, item.number!, zero, part);
   }
 
-  for (const balance of order) {
+  // 2) La comisión aún no facturada.
+  for (const b of [...options.purchases].sort(byPurchase)) {
     if (rest === 0n) break;
-    const part = take(balance.extraCapacity.amount);
-    if (part > 0n) out.set(`E:${balance.purchase.id}`, { kind: 'EXTRA', purchaseId: balance.purchase.id, capital: Money.of(part, currency) });
+    const part = take(b.unbilledCommission.amount);
+    if (part > 0n) addCommission(b.purchase.id, Money.of(part, currency));
+  }
+
+  // 3) El adelanto: las próximas cuotas de capital, por fecha.
+  const targets = options.purchases
+    .flatMap((b) => b.advanceRows.map((r) => ({ b, r })))
+    .sort((x, y) => x.r.dueDate.getTime() - y.r.dueDate.getTime() || byPurchase(x.b, y.b) || x.r.number - y.r.number);
+  for (const { b, r } of targets) {
+    if (rest === 0n) break;
+    const part = take(r.capitalDue.amount - r.capitalPaid.amount);
+    if (part > 0n) addInstallment(b.purchase.id, r.number, zero, Money.of(part, currency));
   }
   return [...out.values()];
 }
@@ -114,11 +123,10 @@ export function paymentPreview(
   payments: readonly CardPayment[],
   on: Date,
   amount: Money,
-  options: { extraPurchaseId?: string } = {},
 ): PaymentPreview {
   const currency = amount.currency;
   const balances = purchaseBalances(card, purchases, payments, on);
-  const allocations = allocatePayment(cardDue(card, purchases, payments, on), amount, { ...options, purchases: balances });
+  const allocations = allocatePayment(cardDue(card, purchases, payments, on), amount, { purchases: balances });
 
   const fees: PaymentPreview['fees'] = [];
   const byPurchase = new Map<string, PaymentPreview['purchases'][number]>();

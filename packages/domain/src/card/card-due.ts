@@ -28,8 +28,10 @@ export interface PurchaseBalance {
   schedule: ScheduledInstallment[];
   /** Capital que aún se debe (todas las cuotas). */
   pendingCapital: Money;
-  /** Capital que puede recibir plata de más: el pendiente menos el que ya está en lo debido. */
+  /** Capital que se puede adelantar: el pendiente menos el que ya está en lo debido (Σ del capital de `advanceRows`). */
   extraCapacity: Money;
+  /** Cuotas fuera de lo debido (aún no facturadas o de un periodo posterior) con capital por pagar: las que recibe el adelanto. */
+  advanceRows: ScheduledInstallment[];
   /** Comisión que falta, facturada o no. */
   commissionOwed: Money;
   /** La parte de `commissionOwed` que aún no entra en `cardDue`. */
@@ -146,7 +148,7 @@ export function cardDue(card: CreditCard, purchases: readonly CardPurchase[], pa
   return items.sort(compareDue(new Map(open.map((p) => [p.id, p.purchaseDate.getTime()]))));
 }
 
-/** Compras abiertas de la tarjeta con su estado y el capital que puede recibir plata de más. */
+/** Compras abiertas de la tarjeta con su estado, la comisión que falta y las cuotas que se pueden adelantar. */
 export function purchaseBalances(
   card: CreditCard,
   purchases: readonly CardPurchase[],
@@ -162,14 +164,14 @@ export function purchaseBalances(
     const pending = pendingCapitalOf(schedule);
     const owed = commissionOwed(purchase, own);
     const { billed } = commissionDue(purchase, schedule, owed, today, until);
-    const inDue = installmentItems(purchase, schedule, today, until)
-      .filter((i) => i.kind === 'CAPITAL')
-      .reduce((a, i) => a + i.amount.amount, 0n);
+    const advanceRows = schedule.filter((r) => !isBilled(r, today, until) && r.capitalDue.amount > r.capitalPaid.amount);
+    const advance = pendingCapitalOf(advanceRows);
     return {
       purchase,
       schedule,
       pendingCapital: Money.of(pending, currency),
-      extraCapacity: Money.of(pending - inDue, currency),
+      extraCapacity: Money.of(advance, currency),
+      advanceRows,
       commissionOwed: owed,
       unbilledCommission: billed ? Money.zero(currency) : owed,
     };

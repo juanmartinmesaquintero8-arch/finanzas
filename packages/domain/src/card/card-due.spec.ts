@@ -3,7 +3,8 @@ import { avance, nu, payC } from './nu.fixtures';
 import { CardPurchase, CardPurchaseProps } from './card-purchase';
 import { Allocation, CardPayment, createCardPayment } from './card-payment';
 import { cardCommitments } from './card-commitments';
-import { cardCommitmentsWithPayments, cardDebtWithPayments, cardDue, maxPayment, nextPaymentDate } from './card-due';
+import { cardCommitmentsWithPayments, cardDebtWithPayments, cardDue, maxPayment, nextPaymentDate, purchaseBalances } from './card-due';
+import { allocatePayment } from './payment-allocation';
 import { CreditCard, CreditCardProps } from './credit-card';
 import { cardDebt, firstDueDateFor } from './installments';
 
@@ -274,5 +275,30 @@ describe('comisión en lo debido y el pago total (tarjeta nu)', () => {
     const args = [[nu()], [avance()]] as const;
     expect(cardCommitmentsWithPayments(...args, [], d('2026-11-10'), d('2026-12-31'))).toEqual(cardCommitments(...args, d('2026-11-10'), d('2026-12-31')));
     expect(() => cardCommitmentsWithPayments(...args, [payC(6_000)], d('2026-11-10'), d('2026-12-31'))).toThrow('El pago supera la comisión');
+  });
+
+  it('comisión vencida y sin pagar: sale vencida en lo debido y se reparte primero en su fecha (manejo, comisión, interés, capital)', () => {
+    const c = card({ fee: { kind: 'FIXED_MONTHLY', amount: cop(26_000) } });
+    const p = make({ commission: cop(5_000) });
+    const due = cardDue(c, [p], [], d('2026-03-01'));
+    expect(view(due).slice(0, 4)).toEqual([
+      ['FEE', '2026-01', null, '2026-02-15', 26_000n, true],
+      ['COMMISSION', 'p1', null, '2026-02-15', 5_000n, true],
+      ['INTEREST', 'p1', 1, '2026-02-15', 24_000n, true],
+      ['CAPITAL', 'p1', 1, '2026-02-15', 100_000n, true],
+    ]);
+    const allocations = allocatePayment(due, cop(26_000 + 5_000 + 24_000 + 1), { purchases: purchaseBalances(c, [p], [], d('2026-03-01')) });
+    expect(allocations).toEqual([
+      { kind: 'FEE', month: '2026-01', amount: cop(26_000) },
+      { kind: 'COMMISSION', purchaseId: 'p1', amount: cop(5_000) },
+      inst(1, 24_000, 1),
+    ]);
+  });
+
+  it('comisión con el corte pasado pero que vence después de la próxima fecha de pago: aún no está en lo debido, sí en el pago total', () => {
+    // Sin día de corte, el corte de la cuota 1 es la compra (10 ene); vence el 15 mar, después del 15 feb.
+    const p = make({ commission: cop(5_000), firstDueDate: d('2026-03-15') });
+    expect(cardDue(card(), [p], [], d('2026-02-01'))).toEqual([]);
+    expect(maxPayment(card(), [p], [], d('2026-02-01')).amount).toBe(1_205_000n);
   });
 });
