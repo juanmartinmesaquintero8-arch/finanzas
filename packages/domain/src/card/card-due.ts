@@ -5,13 +5,14 @@ import { assertDomain } from '../shared/domain-validation.error';
 import { dateInMonth } from './billing-cycle';
 import { CardPayment } from './card-payment';
 import { CardPurchase } from './card-purchase';
-import { cardFeesDue, monthInWords } from './card-commitments';
+import { cardFeesDue, commissionCommitment, monthInWords } from './card-commitments';
+import { commissionOwed } from './commission';
 import { CreditCard, YearMonth } from './credit-card';
 import { computeSchedule, purchaseSchedule, ScheduledInstallment } from './purchase-schedule';
 
 /** Algo que se debe hoy en una tarjeta, ya sin lo pagado. */
 export interface DueItem {
-  kind: 'FEE' | 'INTEREST' | 'CAPITAL';
+  kind: 'FEE' | 'COMMISSION' | 'INTEREST' | 'CAPITAL';
   purchaseId?: string;
   number?: number;
   month?: YearMonth;
@@ -29,6 +30,10 @@ export interface PurchaseBalance {
   pendingCapital: Money;
   /** Capital que puede recibir plata de más: el pendiente menos el que ya está en lo debido. */
   extraCapacity: Money;
+  /** Comisión que falta, facturada o no. */
+  commissionOwed: Money;
+  /** La parte de `commissionOwed` que aún no entra en `cardDue`. */
+  unbilledCommission: Money;
 }
 
 // Las tarjetas empiezan en 2000 como pronto (ver CreditCard), así que nada vence antes.
@@ -69,11 +74,19 @@ function pendingCapitalOf(schedule: readonly ScheduledInstallment[]): bigint {
   return schedule.reduce((a, r) => a + r.capitalDue.amount - r.capitalPaid.amount, 0n);
 }
 
+/**
+ * Regla única de «facturada»: el corte de la fila ya pasó y vence hasta la próxima fecha de pago.
+ * La usan las cuotas y la comisión (que se factura con la cuota 1).
+ */
+export function isBilled(row: Pick<ScheduledInstallment, 'cutDate' | 'dueDate'>, today: number, until: number): boolean {
+  return row.cutDate.getTime() < today && row.dueDate.getTime() <= until;
+}
+
 /** Cuotas ya facturadas (su corte pasó) que vencen hasta la próxima fecha de pago, con lo que falta de cada parte. */
 function installmentItems(purchase: CardPurchase, schedule: readonly ScheduledInstallment[], today: number, until: number): DueItem[] {
   const items: DueItem[] = [];
   for (const row of schedule) {
-    if (row.cutDate.getTime() >= today || row.dueDate.getTime() > until) continue;
+    if (!isBilled(row, today, until)) continue;
     const overdue = row.dueDate.getTime() < today;
     const interest = row.interestDue.subtract(row.interestPaid);
     const capital = row.capitalDue.subtract(row.capitalPaid);
@@ -84,9 +97,19 @@ function installmentItems(purchase: CardPurchase, schedule: readonly ScheduledIn
   return items;
 }
 
-const KIND_RANK: Record<DueItem['kind'], number> = { FEE: 0, INTEREST: 1, CAPITAL: 2 };
+/** La comisión que falta entra en lo debido cuando se factura la cuota 1; `item` es esa entrada. */
+function commissionDue(purchase: CardPurchase, schedule: readonly ScheduledInstallment[], owed: Money, today: number, until: number) {
+  const first = schedule.find((r) => r.number === 1);
+  const billed = owed.isPositive() && first !== undefined && isBilled(first, today, until);
+  const item: DueItem | undefined = billed
+    ? { kind: 'COMMISSION', purchaseId: purchase.id, dueDate: purchase.firstDueDate, amount: owed, overdue: purchase.firstDueDate.getTime() < today }
+    : undefined;
+  return { billed, item };
+}
 
-/** Orden del reparto: fecha; en la misma fecha manejo, interés, capital; luego la compra más antigua, su id y la cuota. */
+const KIND_RANK: Record<DueItem['kind'], number> = { FEE: 0, COMMISSION: 1, INTEREST: 2, CAPITAL: 3 };
+
+/** Orden del reparto: fecha; en la misma fecha manejo, comisión, interés, capital; luego la compra más antigua, su id y la cuota. */
 export function compareDue(purchaseDates: ReadonlyMap<string, number>) {
   return (a: DueItem, b: DueItem): number =>
     a.dueDate.getTime() - b.dueDate.getTime() ||
@@ -114,7 +137,12 @@ export function cardDue(card: CreditCard, purchases: readonly CardPurchase[], pa
     overdue: fee.dueDate.getTime() < today,
   }));
   const open = openPurchases(card.id, purchases);
-  for (const purchase of open) items.push(...installmentItems(purchase, purchaseSchedule(purchase, own, card.cutDay, on), today, until.getTime()));
+  for (const purchase of open) {
+    const schedule = purchaseSchedule(purchase, own, card.cutDay, on);
+    const { item } = commissionDue(purchase, schedule, commissionOwed(purchase, own), today, until.getTime());
+    if (item) items.push(item);
+    items.push(...installmentItems(purchase, schedule, today, until.getTime()));
+  }
   return items.sort(compareDue(new Map(open.map((p) => [p.id, p.purchaseDate.getTime()]))));
 }
 
@@ -132,21 +160,30 @@ export function purchaseBalances(
     const currency = purchase.amount.currency;
     const schedule = purchaseSchedule(purchase, own, card.cutDay, on);
     const pending = pendingCapitalOf(schedule);
+    const owed = commissionOwed(purchase, own);
+    const { billed } = commissionDue(purchase, schedule, owed, today, until);
     const inDue = installmentItems(purchase, schedule, today, until)
       .filter((i) => i.kind === 'CAPITAL')
       .reduce((a, i) => a + i.amount.amount, 0n);
-    return { purchase, schedule, pendingCapital: Money.of(pending, currency), extraCapacity: Money.of(pending - inDue, currency) };
+    return {
+      purchase,
+      schedule,
+      pendingCapital: Money.of(pending, currency),
+      extraCapacity: Money.of(pending - inDue, currency),
+      commissionOwed: owed,
+      unbilledCommission: billed ? Money.zero(currency) : owed,
+    };
   });
 }
 
 /**
- * Lo más que se puede pagar hoy = lo vencido y del periodo (`cardDue`) + todo el capital pendiente que no está en eso.
+ * Lo más que se puede pagar hoy = lo vencido y del periodo (`cardDue`) + la comisión aún no facturada + todo el capital pendiente que no está en eso.
  * Como solo entran cuotas ya facturadas, equivale a liquidar hoy: capital restante más el interés de la cuota
  * ya facturada; una cuota aún sin corte no suma interés porque pagarla antes del corte lo deja en cero.
  */
 export function maxPayment(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], on: Date, currency = 'COP'): Money {
   const due = cardDue(card, purchases, payments, on).map((i) => i.amount);
-  const extra = purchaseBalances(card, purchases, payments, on).map((b) => b.extraCapacity);
+  const extra = purchaseBalances(card, purchases, payments, on).flatMap((b) => [b.unbilledCommission, b.extraCapacity]);
   return Money.sum([...due, ...extra], due[0]?.currency ?? extra[0]?.currency ?? currency);
 }
 
@@ -192,7 +229,11 @@ export function cardCommitmentsWithPayments(
   for (const purchase of purchases) {
     const card = cardsById.get(purchase.cardId);
     if (!card || purchase.isClosed) continue;
-    const schedule = purchaseSchedule(purchase, cardPayments(card, payments), card.cutDay, from);
+    const own = cardPayments(card, payments);
+    // Se calcula para toda compra abierta: así la validación detecta comisiones pagadas de más.
+    const commission = commissionCommitment(purchase, card, commissionOwed(purchase, own), clamp, toTime);
+    if (commission) out.push(commission);
+    const schedule = purchaseSchedule(purchase, own, card.cutDay, from);
     const last = schedule[schedule.length - 1]?.number ?? purchase.installments;
     for (const row of schedule) {
       if (row.dueDate.getTime() > toTime || row.remaining.isZero()) continue;

@@ -1,4 +1,5 @@
 import { Money } from '../money/money';
+import { avance, nu, payC } from './nu.fixtures';
 import { CardPurchase, CardPurchaseProps } from './card-purchase';
 import { Allocation, CardPayment, createCardPayment } from './card-payment';
 import { cardCommitments } from './card-commitments';
@@ -222,5 +223,56 @@ describe('cardCommitmentsWithPayments', () => {
     expect(cardCommitmentsWithPayments(cards, purchases, [elsewhere], d('2026-01-01'), d('2026-06-30'))).toEqual(
       cardCommitments(cards, purchases, d('2026-01-01'), d('2026-06-30')),
     );
+  });
+});
+
+describe('comisión en lo debido y el pago total (tarjeta nu)', () => {
+  it('antes del corte: nada en el pago mínimo; pago total 1.005.000 (como "Por pagar" de Nu)', () => {
+    expect(cardDue(nu(), [avance()], [], d('2026-11-10'))).toEqual([]);
+    expect(maxPayment(nu(), [avance()], [], d('2026-11-10')).amount).toBe(1_005_000n);
+  });
+
+  it('después del corte: comisión 5.000 y capital 125.000 del 18 dic, comisión antes que capital', () => {
+    const due = cardDue(nu(), [avance()], [], d('2026-12-01'));
+    expect(due.map((i) => [i.kind, i.amount.amount, i.dueDate])).toEqual([
+      ['COMMISSION', 5_000n, d('2026-12-18')],
+      ['CAPITAL', 125_000n, d('2026-12-18')],
+    ]);
+    expect(maxPayment(nu(), [avance()], [], d('2026-12-01')).amount).toBe(1_005_000n);
+  });
+
+  it('sin día de corte: entra cuando la cuota 1 entra al periodo (el 20 nov sí, el 4 nov no)', () => {
+    const sinCorte = nu({ cutDay: undefined });
+    expect(cardDue(sinCorte, [avance()], [], d('2026-11-04'))).toEqual([]);
+    expect(cardDue(sinCorte, [avance()], [], d('2026-11-20')).reduce((a, i) => a + i.amount.amount, 0n)).toBe(130_000n);
+    expect(maxPayment(sinCorte, [avance()], [], d('2026-11-04')).amount).toBe(1_005_000n);
+  });
+
+  it('registrada con 2 cuotas pagadas: sin comisión en lo debido, el pago total ni los compromisos', () => {
+    const av = avance({ paidInstallments: 2 });
+    expect(cardDue(nu(), [av], [], d('2027-01-05')).some((i) => i.kind === 'COMMISSION')).toBe(false);
+    expect(maxPayment(nu(), [av], [], d('2027-01-05')).amount).toBe(750_000n);
+    expect(cardCommitmentsWithPayments([nu()], [av], [], d('2026-11-10'), d('2027-12-31')).some((c) => c.description.endsWith('(comisión)'))).toBe(false);
+  });
+
+  it('con la comisión pagada a medias, lo debido trae solo lo que falta y el pago total no la cuenta dos veces', () => {
+    const due = cardDue(nu(), [avance()], [payC(2_000)], d('2026-12-01'));
+    expect(due[0]).toMatchObject({ kind: 'COMMISSION', overdue: false });
+    expect(due[0]!.amount.amount).toBe(3_000n);
+    expect(maxPayment(nu(), [avance()], [payC(2_000)], d('2026-12-01')).amount).toBe(1_003_000n);
+  });
+
+  it('Saldo Real: la comisión el 18 dic por 5.000, antes de la cuota 1/8', () => {
+    const cs = cardCommitmentsWithPayments([nu()], [avance()], [], d('2026-11-10'), d('2026-12-31'));
+    expect(cs.map((c) => [c.description, c.date, c.amount.amount])).toEqual([
+      ['Avance a cuenta (comisión)', d('2026-12-18'), 5_000n],
+      ['Avance a cuenta (cuota 1/8)', d('2026-12-18'), 125_000n],
+    ]);
+  });
+
+  it('cardCommitments (sin pagos) trae lo mismo, y los pagos de comisión de más se detectan', () => {
+    const args = [[nu()], [avance()]] as const;
+    expect(cardCommitmentsWithPayments(...args, [], d('2026-11-10'), d('2026-12-31'))).toEqual(cardCommitments(...args, d('2026-11-10'), d('2026-12-31')));
+    expect(() => cardCommitmentsWithPayments(...args, [payC(6_000)], d('2026-11-10'), d('2026-12-31'))).toThrow('El pago supera la comisión');
   });
 });
