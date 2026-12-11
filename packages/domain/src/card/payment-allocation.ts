@@ -2,7 +2,7 @@ import { Money } from '../money/money';
 import { assertDomain } from '../shared/domain-validation.error';
 import { Allocation, CardPayment, createCardPayment, ExtraMode } from './card-payment';
 import { CardPurchase } from './card-purchase';
-import { cardDue, compareDue, DueItem, PurchaseBalance, purchaseBalances } from './card-due';
+import { beyondDue, cardDue, compareDue, DueItem, PurchaseBalance, purchaseBalances } from './card-due';
 import { CreditCard, YearMonth } from './credit-card';
 import { purchaseSchedule } from './purchase-schedule';
 
@@ -24,14 +24,15 @@ const byPurchase = (a: PurchaseBalance, b: PurchaseBalance): number =>
  * 1) lo debido (`cardDue`): lo vencido y lo del periodo por fecha; en la misma fecha manejo, comisión, interés,
  *    capital; luego la compra más antigua y su id;
  * 2) la comisión aún no facturada, de la compra más antigua a la más nueva;
- * 3) el adelanto: el capital de las próximas cuotas (`advanceRows`) por fecha, compra más antigua, id y número.
+ * 3) el adelanto: las próximas cuotas (`advanceRows`) por fecha, compra más antigua, id y número; de cada una,
+ *    primero su interés ya fijado (si su corte pasó) y luego su capital.
  * Nunca produce `EXTRA`: las cuotas no cambian de fecha, número ni capital. Las partes suman exactamente el pago.
  */
 export function allocatePayment(due: readonly DueItem[], amount: Money, options: AllocateOptions): Allocation[] {
   assertDomain(amount.isPositive(), 'El pago debe ser mayor que cero.');
   const currency = amount.currency;
   const max = Money.sum(
-    [...due.map((i) => i.amount), ...options.purchases.flatMap((b) => [b.unbilledCommission, b.extraCapacity])],
+    [...due.map((i) => i.amount), ...options.purchases.flatMap(beyondDue)],
     currency,
   );
   assertDomain(!amount.greaterThan(max), `El máximo que puedes pagar es ${pesos(max.amount)}.`);
@@ -77,14 +78,15 @@ export function allocatePayment(due: readonly DueItem[], amount: Money, options:
     if (part > 0n) addCommission(b.purchase.id, Money.of(part, currency));
   }
 
-  // 3) El adelanto: las próximas cuotas de capital, por fecha.
+  // 3) El adelanto: las próximas cuotas, por fecha (interés ya fijado y capital).
   const targets = options.purchases
     .flatMap((b) => b.advanceRows.map((r) => ({ b, r })))
     .sort((x, y) => x.r.dueDate.getTime() - y.r.dueDate.getTime() || byPurchase(x.b, y.b) || x.r.number - y.r.number);
   for (const { b, r } of targets) {
     if (rest === 0n) break;
-    const part = take(r.capitalDue.amount - r.capitalPaid.amount);
-    if (part > 0n) addInstallment(b.purchase.id, r.number, zero, Money.of(part, currency));
+    const interest = take(r.fixedInterest.amount);
+    const capital = take(r.capitalDue.amount - r.capitalPaid.amount);
+    if (interest + capital > 0n) addInstallment(b.purchase.id, r.number, Money.of(interest, currency), Money.of(capital, currency));
   }
   return [...out.values()];
 }

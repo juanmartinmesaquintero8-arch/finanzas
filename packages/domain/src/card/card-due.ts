@@ -22,6 +22,12 @@ export interface DueItem {
   overdue: boolean;
 }
 
+/** Cuota fuera de lo debido que puede recibir adelanto. */
+export interface AdvanceRow extends ScheduledInstallment {
+  /** Interés que falta si su corte ya pasó (ya está fijado); cero si el corte aún no llega (pagar antes lo baja). */
+  fixedInterest: Money;
+}
+
 /** Estado de una compra abierta para repartir un pago. */
 export interface PurchaseBalance {
   purchase: CardPurchase;
@@ -30,8 +36,13 @@ export interface PurchaseBalance {
   pendingCapital: Money;
   /** Capital que se puede adelantar: el pendiente menos el que ya está en lo debido (Σ del capital de `advanceRows`). */
   extraCapacity: Money;
-  /** Cuotas fuera de lo debido (aún no facturadas o de un periodo posterior) con capital por pagar: las que recibe el adelanto. */
-  advanceRows: ScheduledInstallment[];
+  /** Interés ya fijado (corte pasado) de cuotas que aún no entran en lo debido: Σ `fixedInterest` de `advanceRows`. */
+  unbilledInterest: Money;
+  /**
+   * Cuotas fuera de lo debido (aún no facturadas o de un periodo posterior) con capital por pagar o con interés
+   * ya fijado por pagar: las que recibe el adelanto.
+   */
+  advanceRows: AdvanceRow[];
   /** Comisión que falta, facturada o no. */
   commissionOwed: Money;
   /** La parte de `commissionOwed` que aún no entra en `cardDue`. */
@@ -151,13 +162,16 @@ export function purchaseBalances(
     const pending = pendingCapitalOf(schedule);
     const owed = commissionOwed(purchase, own);
     const { billed } = commissionDue(purchase, schedule, owed, today, until);
-    const advanceRows = schedule.filter((r) => !isBilled(r, today, until) && r.capitalDue.amount > r.capitalPaid.amount);
-    const advance = pendingCapitalOf(advanceRows);
+    const advanceRows: AdvanceRow[] = schedule
+      .filter((r) => !isBilled(r, today, until))
+      .map((r) => ({ ...r, fixedInterest: r.cutDate.getTime() < today ? r.interestDue.subtract(r.interestPaid) : Money.zero(currency) }))
+      .filter((r) => r.capitalDue.amount > r.capitalPaid.amount || r.fixedInterest.isPositive());
     return {
       purchase,
       schedule,
       pendingCapital: Money.of(pending, currency),
-      extraCapacity: Money.of(advance, currency),
+      extraCapacity: Money.of(pendingCapitalOf(advanceRows), currency),
+      unbilledInterest: Money.sum(advanceRows.map((r) => r.fixedInterest), currency),
       advanceRows,
       commissionOwed: owed,
       unbilledCommission: billed ? Money.zero(currency) : owed,
@@ -165,14 +179,19 @@ export function purchaseBalances(
   });
 }
 
+/** Lo que una compra permite pagar además de lo debido: comisión no facturada, interés ya fijado no facturado y capital por adelantar. */
+export function beyondDue(b: PurchaseBalance): Money[] {
+  return [b.unbilledCommission, b.unbilledInterest, b.extraCapacity];
+}
+
 /**
- * Lo más que se puede pagar hoy = lo vencido y del periodo (`cardDue`) + la comisión aún no facturada + todo el capital pendiente que no está en eso.
- * Como solo entran cuotas ya facturadas, equivale a liquidar hoy: capital restante más el interés de la cuota
- * ya facturada; una cuota aún sin corte no suma interés porque pagarla antes del corte lo deja en cero.
+ * Lo más que se puede pagar hoy = lo vencido y del periodo (`cardDue`) + lo que cada compra permite además (`beyondDue`).
+ * Equivale a liquidar hoy: capital restante más el interés ya fijado (corte pasado), facturado o no;
+ * una cuota aún sin corte no suma interés porque pagarla antes del corte lo deja en cero.
  */
 export function maxPayment(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], on: Date, currency = 'COP'): Money {
   const due = cardDue(card, purchases, payments, on).map((i) => i.amount);
-  const extra = purchaseBalances(card, purchases, payments, on).flatMap((b) => [b.unbilledCommission, b.extraCapacity]);
+  const extra = purchaseBalances(card, purchases, payments, on).flatMap(beyondDue);
   return Money.sum([...due, ...extra], due[0]?.currency ?? extra[0]?.currency ?? currency);
 }
 

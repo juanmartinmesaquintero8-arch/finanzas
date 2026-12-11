@@ -297,8 +297,32 @@ describe('comisión en lo debido y el pago total (tarjeta nu)', () => {
 
   it('comisión con el corte pasado pero que vence después de la próxima fecha de pago: aún no está en lo debido, sí en el pago total', () => {
     // Sin día de corte, el corte de la cuota 1 es la compra (10 ene); vence el 15 mar, después del 15 feb.
+    // El pago total también trae el interés de la cuota 1, ya fijado en su corte (24.000).
     const p = make({ commission: cop(5_000), firstDueDate: d('2026-03-15') });
     expect(cardDue(card(), [p], [], d('2026-02-01'))).toEqual([]);
-    expect(maxPayment(card(), [p], [], d('2026-02-01')).amount).toBe(1_205_000n);
+    expect(maxPayment(card(), [p], [], d('2026-02-01')).amount).toBe(1_200_000n + 5_000n + 24_000n);
+  });
+});
+
+describe('interés ya fijado de una cuota que aún no está en lo debido', () => {
+  // Sin día de corte, el corte de la cuota 1 es la compra (3 nov): su interés (20.000) queda fijado ese día,
+  // pero vence el 18 dic, después de la próxima fecha de pago (18 nov).
+  const c = nu({ cutDay: undefined });
+  const av = avance({ monthlyRatePpm: 20_000 });
+  const on = d('2026-11-04');
+
+  it('el pago total lo incluye y pagarlo deja la tarjeta sin nada por pagar', () => {
+    expect(cardDue(c, [av], [], on)).toEqual([]);
+    const max = maxPayment(c, [av], [], on);
+    expect(max.amount).toBe(1_000_000n + 5_000n + 20_000n);
+    const allocations = allocatePayment(cardDue(c, [av], [], on), max, { purchases: purchaseBalances(c, [av], [], on) });
+    const pays = [createCardPayment({ id: 'x', cardId: 'c1', seq: 1, paidOn: on, fromAccountId: 'a1', total: max, allocations, transactionIds: [] })];
+    expect(maxPayment(c, [av], pays, on).amount).toBe(0n);
+    for (const day of ['2026-11-20', '2026-12-18', '2027-01-20', '2027-07-01']) expect(cardDue(c, [av], pays, d(day))).toEqual([]);
+  });
+
+  it('con plata de más, el adelanto paga primero ese interés y luego el capital', () => {
+    const allocations = allocatePayment([], cop(5_000 + 20_000 + 10_000), { purchases: purchaseBalances(c, [av], [], on) });
+    expect(allocations).toEqual([{ kind: 'COMMISSION', purchaseId: 'av', amount: cop(5_000) }, inst(1, 20_000, 10_000, 'av')]);
   });
 });
