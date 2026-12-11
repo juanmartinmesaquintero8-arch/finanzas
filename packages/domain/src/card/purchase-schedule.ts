@@ -154,7 +154,7 @@ export function computeSchedule(
     freezeThrough(paidOn);
     let extra = 0n;
     for (const a of payment.allocations) {
-      if (a.kind === 'FEE' || a.purchaseId !== purchase.id) continue;
+      if (a.kind === 'FEE' || a.kind === 'COMMISSION' || a.purchaseId !== purchase.id) continue;
       if (a.kind === 'EXTRA') {
         extra += a.capital.amount;
         continue;

@@ -43,6 +43,14 @@ const row = (s: ScheduledInstallment) => ({
   remaining: s.remaining.amount,
 });
 
+describe('computeSchedule con COMMISSION', () => {
+  it('una parte COMMISSION no cambia las cuotas de la compra', () => {
+    const withC = pay(1, d('2026-02-15'), [{ kind: 'COMMISSION', purchaseId: 'p1', amount: cop(5_000) }, inst(1, 24_000, 100_000)]);
+    const without = pay(1, d('2026-02-15'), [inst(1, 24_000, 100_000)]);
+    expect(computeSchedule(make({ commission: cop(5_000) }), [withC])).toEqual(computeSchedule(make({ commission: cop(5_000) }), [without]));
+  });
+});
+
 describe('purchaseSchedule: propiedades frente a buildInstallmentPlan', () => {
   let seed = 246813579n;
   const next = (max: bigint): bigint => {

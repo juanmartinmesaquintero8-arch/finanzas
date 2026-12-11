@@ -34,7 +34,9 @@ const flat = (xs: readonly Allocation[]): Flat[] =>
       ? ['INSTALLMENT', a.purchaseId, a.number, a.interest.amount, a.capital.amount]
       : a.kind === 'EXTRA'
         ? ['EXTRA', a.purchaseId, null, a.capital.amount]
-        : ['FEE', a.month, null, a.amount.amount],
+        : a.kind === 'COMMISSION'
+          ? ['COMMISSION', a.purchaseId, null, a.amount.amount]
+          : ['FEE', a.month, null, a.amount.amount],
   );
 const allocate = (c: CreditCard, ps: CardPurchase[], pays: CardPayment[], on: Date, amount: bigint | number, extraPurchaseId?: string) =>
   allocatePayment(cardDue(c, ps, pays, on), cop(amount), { extraPurchaseId, purchases: purchaseBalances(c, ps, pays, on) });

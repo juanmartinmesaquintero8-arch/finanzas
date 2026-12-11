@@ -1,6 +1,6 @@
 import { Money } from '../money/money';
 import { DomainValidationError } from '../shared/domain-validation.error';
-import { CardPaymentProps, createCardPayment, validatePaymentDate } from './card-payment';
+import { allocationAmount, CardPaymentProps, createCardPayment, validatePaymentDate } from './card-payment';
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
 const cop = (n: bigint | number) => Money.of(n, 'COP');
@@ -21,6 +21,30 @@ const base = (o: Partial<CardPaymentProps> = {}): CardPaymentProps => ({
 });
 
 describe('createCardPayment', () => {
+  it('COMMISSION suma al total y no puede ir en cero', () => {
+    const p = createCardPayment(
+      base({
+        total: cop(130_000),
+        allocations: [
+          { kind: 'COMMISSION', purchaseId: 'av', amount: cop(5_000) },
+          { kind: 'INSTALLMENT', purchaseId: 'av', number: 1, interest: cop(0), capital: cop(125_000) },
+        ],
+      }),
+    );
+    expect(allocationAmount(p.allocations[0]!).amount).toBe(5_000n);
+    expect(() =>
+      createCardPayment(
+        base({
+          total: cop(125_000),
+          allocations: [
+            { kind: 'COMMISSION', purchaseId: 'av', amount: cop(0) },
+            { kind: 'INSTALLMENT', purchaseId: 'av', number: 1, interest: cop(0), capital: cop(125_000) },
+          ],
+        }),
+      ),
+    ).toThrow('Cada parte del pago debe ser mayor que cero.');
+  });
+
   it('acepta un pago cuyo reparto suma exactamente el total', () => {
     const p = createCardPayment(base());
     expect(p.total.amount).toBe(150_000n);

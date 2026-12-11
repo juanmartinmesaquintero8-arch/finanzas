@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "types": [] },
-  "exclude": ["src/**/*.spec.ts", "src/**/*.bench.ts"]
+  "exclude": ["src/**/*.spec.ts", "src/**/*.bench.ts", "src/**/*.fixtures.ts"]
 }

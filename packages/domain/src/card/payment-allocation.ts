@@ -133,7 +133,7 @@ export function paymentPreview(
   for (const a of allocations) {
     if (a.kind === 'FEE') fees.push({ month: a.month, amount: a.amount });
     else if (a.kind === 'EXTRA') entry(a.purchaseId).extraCapital = entry(a.purchaseId).extraCapital.add(a.capital);
-    else {
+    else if (a.kind === 'INSTALLMENT') {
       const e = entry(a.purchaseId);
       e.interest = e.interest.add(a.interest);
       e.capital = e.capital.add(a.capital);
