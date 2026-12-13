@@ -62,8 +62,8 @@ const err = (text: string) => {
 };
 
 describe('copia v3: tarjetas y compras', () => {
-  it('la versión es 3 y los topes son 100 tarjetas y 5.000 compras', () => {
-    expect(BACKUP_VERSION).toBe(5);
+  it('la versión es 6 y los topes son 100 tarjetas y 5.000 compras', () => {
+    expect(BACKUP_VERSION).toBe(6);
     expect(MAX_ITEMS.creditCards).toBe(100);
     expect(MAX_ITEMS.cardPurchases).toBe(5000);
   });
@@ -81,7 +81,7 @@ describe('copia v3: tarjetas y compras', () => {
 
     const { text, problem } = await s.backup.create();
     expect(problem).toBeNull();
-    expect(JSON.parse(text).version).toBe(5);
+    expect(JSON.parse(text).version).toBe(6);
 
     const otherName = `bk3-otro-${Math.random()}`;
     const otherDb = await openFinanzasDb(otherName);
