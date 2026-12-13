@@ -9,6 +9,7 @@ import {
   billingMonthOf,
   cardDebtWithPayments,
   cardDue,
+  commissionOwed,
   purchaseBalances,
   purchaseSchedule,
   type Allocation,
@@ -114,6 +115,7 @@ function buildPurchase(id: string, input: PurchaseInput, card: CardTerms, existi
     description: input.description,
     category: input.category,
     amount: parseMoney(input.amount),
+    commission: input.commission === undefined ? undefined : parseMoney(input.commission),
     installments: input.installments,
     purchaseDate,
     firstDueDate,
@@ -121,7 +123,7 @@ function buildPurchase(id: string, input: PurchaseInput, card: CardTerms, existi
     paidInstallments: input.paidInstallments ?? 0,
     dueDayAnchor: sameDates ? (existing.dueDayAnchor ?? undefined) : isSuggested ? card.dueDay : undefined,
   });
-  if (planSummary(buildInstallmentPlan(purchase)).totalToPay.amount > INT64_MAX) throw new AppError(TOO_BIG);
+  if (planSummary(buildInstallmentPlan(purchase)).totalToPay.amount + purchase.commission.amount > INT64_MAX) throw new AppError(TOO_BIG);
   return purchase;
 }
 
@@ -514,7 +516,9 @@ export class CardService {
         return;
       }
       const card = await this.requireCard(existing.cardId);
-      const purchase = buildPurchase(id, input, this.termsOf(card), agreedOf(existing));
+      // Sin comisión en la petición se conserva la actual; '0' la quita.
+      const commission = input.commission ?? existing.commission.amount.toString();
+      const purchase = buildPurchase(id, { ...input, commission }, this.termsOf(card), agreedOf(existing));
       const others = (await this.ctx.purchases.findByCard(card.id)).filter((p) => p.id !== id);
       await this.ctx.purchases.save(purchase);
       return billingMonthOf(purchase.purchaseDate, card.cutDay) === billingMonthOf(existing.purchaseDate, card.cutDay) ? undefined : this.latePurchaseNotice(card, others, purchase);
@@ -535,6 +539,7 @@ export class CardService {
       const purchase = await this.requirePurchase(purchaseId);
       await this.assertLegacyAllowed(purchase.cardId);
       if (purchase.isClosed) throw new AppError('Esta compra ya está liquidada.');
+      await this.assertNoCommissionOwed(purchase);
       if (purchase.paidInstallments >= purchase.installments) {
         if (input.installment !== undefined && input.installment <= purchase.paidInstallments) return;
         throw new AppError('Esta compra ya está pagada.');
@@ -580,6 +585,7 @@ export class CardService {
       const purchase = await this.requirePurchase(purchaseId);
       await this.assertLegacyAllowed(purchase.cardId);
       if (purchase.isClosed) throw new AppError('Esta compra ya está liquidada.');
+      await this.assertNoCommissionOwed(purchase);
       if (purchase.paidInstallments >= purchase.installments) throw new AppError('Esta compra ya está pagada.');
       const paidOn = parseCardDate(input.paidOn);
       await this.assertAccount(input.fromAccountId);
@@ -855,11 +861,19 @@ export class CardService {
     const unchanged =
       input.cardId === existing.cardId &&
       sameAmount &&
+      (input.commission === undefined || parseMoney(input.commission).amount === existing.commission.amount) &&
       input.installments === existing.installments &&
       sameDates &&
       (input.paidInstallments === undefined || input.paidInstallments === existing.paidInstallments) &&
       (input.withoutInterest === undefined || input.withoutInterest === (existing.monthlyRatePpm === 0));
     if (!unchanged) throw new AppError(LOCKED_PURCHASE);
+  }
+
+  /** El sistema anterior de pago no sabe repartir la comisión: si la compra aún la debe, se paga con el pago único de la tarjeta. */
+  private async assertNoCommissionOwed(purchase: CardPurchase): Promise<void> {
+    if (commissionOwed(purchase, await this.ctx.cardPayments.findByCard(purchase.cardId)).isPositive()) {
+      throw new AppError('Esta compra tiene comisión pendiente: págala con «Pagar tarjeta».');
+    }
   }
 
   private termsOf(card: CreditCard): CardTerms {

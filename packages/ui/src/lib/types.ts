@@ -254,6 +254,8 @@ export interface PurchaseInput {
   category?: string;
   paidInstallments?: number;
   withoutInterest?: boolean;
+  /** Comisión en pesos enteros. Al crear, ausente vale 0; al editar, ausente conserva la actual y '0' la quita. */
+  commission?: string;
 }
 
 export interface PayInstallmentInput {
