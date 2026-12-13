@@ -90,10 +90,10 @@ async function atomically(
   }
 }
 
-/** ¿Las compras guardadas son las mismas con las que se calculó el reparto (mismas, con las mismas cuotas pagadas y cierre)? */
 /** Comisión guardada de una compra; ausente o null (filas anteriores al campo) vale 0. */
 const storedCommission = (row: StoredCardPurchase): bigint => (row.commission ? BigInt(row.commission) : 0n);
 
+/** ¿Las compras guardadas son las mismas con las que se calculó el reparto (mismas, con las mismas cuotas pagadas y cierre)? */
 function samePurchases(expected: readonly CardPurchase[], rows: readonly StoredCardPurchase[]): boolean {
   if (expected.length !== rows.length) return false;
   const byId = new Map(rows.map((r) => [r.id, r]));
