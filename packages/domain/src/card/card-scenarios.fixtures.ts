@@ -1,5 +1,6 @@
 import { Money } from '../money/money';
 import { addDaysUTC } from '../shared/date';
+import { dueAfter } from './billing-cycle';
 import { CardPurchase } from './card-purchase';
 import { CreditCard } from './credit-card';
 import { firstDueDateFor } from './installments';
@@ -21,7 +22,11 @@ const AMOUNTS = [1n, 5n, 71n, 1_200_000n, 9_007_199_254_740_993n, 10n ** 20n + 7
 const COUNTS = [1, 2, 3, 12, 72];
 const RATES = [0, 1, 20_000, 100_000];
 
-/** Tarjeta `c1` al azar (día de pago, corte opcional, manejo opcional) con 1 a 3 compras de enero de 2026, con o sin comisión. */
+/**
+ * Tarjeta `c1` al azar (día de pago, corte opcional, manejo opcional) con 1 a 3 compras de enero de 2026, con o sin comisión.
+ * Algunas traen cuotas ya pagadas al registrarlas, y sin corte la cuota 1 puede vencer uno o dos meses más tarde: su interés
+ * queda fijado antes de que la cuota entre en lo debido.
+ */
 export function randomCardScenario(r: FixedRandom): { card: CreditCard; purchases: CardPurchase[] } {
   const dueDay = Number(r.next(31n)) + 1;
   let cutDay: number | undefined;
@@ -41,17 +46,20 @@ export function randomCardScenario(r: FixedRandom): { card: CreditCard; purchase
   const purchases = Array.from({ length: Number(r.next(3n)) + 1 }, (_, i) => {
     const purchaseDate = new Date(Date.UTC(2026, 0, Number(r.next(28n)) + 1));
     const amount = r.pick(AMOUNTS);
+    const installments = r.pick(COUNTS);
+    let firstDueDate = firstDueDateFor(purchaseDate, dueDay, cutDay);
+    if (cutDay === undefined) for (let later = r.next(3n); later > 0n; later--) firstDueDate = dueAfter(firstDueDate, dueDay);
     return CardPurchase.create({
       id: `p${i}`,
       cardId: 'c1',
       description: 'Compra',
       amount: cop(amount),
       commission: r.next(2n) === 0n ? cop(r.next(amount + 1n)) : undefined,
-      installments: r.pick(COUNTS),
+      installments,
       monthlyRatePpm: r.pick(RATES),
       purchaseDate,
-      firstDueDate: firstDueDateFor(purchaseDate, dueDay, cutDay),
-      paidInstallments: 0,
+      firstDueDate,
+      paidInstallments: r.next(4n) === 0n ? Number(r.next(BigInt(installments))) + 1 : 0,
       dueDayAnchor: dueDay,
     });
   });

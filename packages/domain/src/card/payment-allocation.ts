@@ -90,19 +90,6 @@ export function allocatePayment(due: readonly DueItem[], amount: Money, options:
   return [...out.values()];
 }
 
-/**
- * @deprecated Ya no hay opciones para la plata de más (siempre es adelanto). Se conserva solo mientras la app
- * (apps/mobile) deja de usarlo; `paymentPreview` ya no lo produce.
- */
-export interface PaymentOutcome {
-  /** Cuotas que quedarían por pagar. */
-  remainingInstallments: number;
-  /** Valor de la próxima cuota (capital + interés); cero si no queda ninguna. */
-  nextInstallment: Money;
-  /** Vencimiento de la última cuota que quedaría; null si no queda ninguna. */
-  lastDueDate: Date | null;
-}
-
 export interface PaymentPreview {
   allocations: Allocation[];
   fees: { month: YearMonth; amount: Money }[];
