@@ -5,6 +5,7 @@ import {
   Money,
   TransactionFactory,
   UnknownAccountError,
+  beyondDue,
   buildInstallmentPlan,
   billingMonthOf,
   cardDebtWithPayments,
@@ -14,6 +15,7 @@ import {
   purchaseSchedule,
   type Allocation,
   type DueItem,
+  type PurchaseBalance,
   createCardPayment,
   maxPayment,
   paymentPreview,
@@ -63,7 +65,7 @@ import { latestFeeMonths } from './card-payment-id';
 import { INT64_MAX, MAX_CARD_ID, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_TEXT } from './limits';
 import { AppError, CURRENCY, assertTextLength, isoDay, notFound, parseDay, parseMoney, toMessage, writeAction, type ServiceContext } from './support';
 
-/** Categoría de los gastos que no son capital: intereses y cuotas de manejo. */
+/** Categoría de los gastos que no son capital: intereses, comisiones y cuotas de manejo. */
 const INTEREST_CATEGORY = 'Intereses y manejo';
 const TOO_BIG = 'El monto es demasiado grande.';
 const BEGINNING = new Date(Date.UTC(2000, 0, 1));
@@ -258,6 +260,16 @@ function dueSoonAfter(due: readonly DueItem[], afterOverdue: bigint): CardPaymen
     }
   }
   return date ? { amount: left.toString(), dueDate: isoDay(date) } : null;
+}
+
+/** Todo lo que cada compra debe hoy: lo debido más lo que se puede pagar por adelantado (capital, interés ya fijado y comisión). */
+function owedByPurchase(due: readonly DueItem[], balances: readonly PurchaseBalance[]): Map<string, bigint> {
+  return new Map(
+    balances.map((b) => {
+      const parts = [...due.filter((i) => i.purchaseId === b.purchase.id).map((i) => i.amount), ...beyondDue(b)];
+      return [b.purchase.id, Money.sum(parts, CURRENCY).amount];
+    }),
+  );
 }
 
 /** Firma estable de un reparto: si cambia algo de lo que se mostró, cambia la firma. */
@@ -659,7 +671,7 @@ export class CardService {
       const names = new Map(purchases.map((p) => [p.id, p.description]));
       const due = cardDue(card, purchases, payments, paidOn);
       const overdue = due.filter((i) => i.overdue).reduce((sum, i) => sum + i.amount.amount, 0n);
-      const pendingCapital = new Map(purchaseBalances(card, purchases, payments, paidOn).map((b) => [b.purchase.id, b.pendingCapital.amount]));
+      const owed = owedByPurchase(due, purchaseBalances(card, purchases, payments, paidOn));
       const view: CardPaymentPreview = {
         total: amount.amount.toString(),
         max: maxPayment(card, purchases, payments, paidOn, CURRENCY).amount.toString(),
@@ -670,8 +682,8 @@ export class CardService {
           interest: p.interest.amount.toString(),
           capital: p.capital.amount.toString(),
           extraCapital: p.advanceCapital.amount.toString(),
-          // Todo su capital pendiente queda cubierto: lo debido va antes que el capital, así que no queda nada.
-          paidOff: p.capital.amount + p.advanceCapital.amount === pendingCapital.get(p.purchaseId),
+          // Pagada solo si no le queda nada: ni capital, ni interés ya fijado, ni comisión.
+          paidOff: p.commission.add(p.interest).add(p.capital).add(p.advanceCapital).amount === owed.get(p.purchaseId),
         })),
         // La plata de más siempre adelanta las próximas cuotas: no hay nada que elegir.
         extraCapital: preview.advance.amount.toString(),
@@ -774,8 +786,8 @@ export class CardService {
   }
 
   /**
-   * Movimientos de un pago único: por cada compra, el capital con su adelanto (con su categoría) y el interés; luego cada
-   * cuota de manejo. Los de valor cero no se crean. Ids `pt-<pago>-<nn>` en ese orden.
+   * Movimientos de un pago único: por cada compra, el capital con su adelanto (con su categoría), el interés y la comisión;
+   * luego cada cuota de manejo. Juntos suman exactamente el pago. Los de valor cero no se crean. Ids `pt-<pago>-<nn>` en ese orden.
    */
   private cardPaymentMovements(card: CreditCard, purchases: readonly CardPurchase[], preview: PaymentPreview, paymentId: string, accountId: string, date: Date): Transaction[] {
     const byId = new Map(purchases.map((p) => [p.id, p]));
@@ -784,6 +796,7 @@ export class CardService {
       const purchase = byId.get(p.purchaseId)!;
       parts.push({ amount: p.capital.add(p.advanceCapital), description: fitDescription(purchase.description, ' (pago de tarjeta)'), category: purchase.category });
       parts.push({ amount: p.interest, description: fitDescription(`Intereses ${purchase.description}`, ''), category: INTEREST_CATEGORY });
+      parts.push({ amount: p.commission, description: fitDescription(purchase.description, ' (comisión)'), category: INTEREST_CATEGORY });
     }
     for (const fee of preview.fees) {
       parts.push({ amount: fee.amount, description: fitDescription(`Manejo ${card.name}`, ` (${formatMonthLong(fee.month)})`), category: INTEREST_CATEGORY });

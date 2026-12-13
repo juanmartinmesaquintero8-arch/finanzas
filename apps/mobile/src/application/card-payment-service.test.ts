@@ -66,6 +66,18 @@ async function seedOldPayment(cardId: string, purchaseId: string, extraMode: 'SH
   });
 }
 
+/** El mismo pago viejo con los dos movimientos que dejaba: capital con la plata de más (300.000) e interés (24.000). */
+async function seedOldPaymentWithMovements(cardId: string, purchaseId: string, extraMode: 'SHORTEN' | 'LOWER') {
+  await seedOldPayment(cardId, purchaseId, extraMode);
+  const transactionIds = ['pt-viejo-1-01', 'pt-viejo-1-02'];
+  const date = '2026-04-15T00:00:00.000Z';
+  const base = { type: 'EXPENSE' as const, currency: 'COP', date, accountId, fromAccountId: null, toAccountId: null, accountDates: [`${accountId}|${date}`] };
+  await db.put('transactions', { ...base, id: transactionIds[0]!, amount: '300000', description: 'Nevera (pago de tarjeta)', category: 'Hogar' });
+  await db.put('transactions', { ...base, id: transactionIds[1]!, amount: '24000', description: 'Intereses Nevera', category: INTEREST });
+  await db.put('cardPayments', { ...(await db.get('cardPayments', 'viejo-1'))!, transactionIds });
+  s.bus.emit(); // Se escribió directo en la base: sin el aviso, el saldo memorizado quedaría viejo.
+}
+
 const input = (over: Record<string, unknown> = {}) => ({ paymentId: 'pago-1', amount: '50000', paidOn: '2026-04-15', fromAccountId: accountId, ...over });
 const movements = async () =>
   (await db.getAll('transactions'))
@@ -310,6 +322,19 @@ describe('undoLastCardPayment', () => {
     expect(await movements()).toEqual([]);
   });
 
+  it.each(['SHORTEN', 'LOWER'] as const)('un pago viejo con plata de más (%s): deshacerlo restaura todo y borra sus movimientos', async (extraMode) => {
+    const { cardId, purchaseId } = await setup();
+    const shortcuts = () => s.cards.paymentShortcuts(cardId, '2026-04-15');
+    const before = { shortcuts: await shortcuts(), state: await state(), cards: await s.cards.list() };
+    await seedOldPaymentWithMovements(cardId, purchaseId, extraMode);
+    expect((await s.cards.debtSummary()).debt).toBe('900000');
+    expect(BigInt(await balance())).toBe(BigInt(before.state.projection.netWorth.amount) - 324_000n);
+    expect(await s.cards.undoLastCardPayment(cardId, { paymentId: 'viejo-1' })).toEqual({ ok: true });
+    expect({ shortcuts: await shortcuts(), state: await state(), cards: await s.cards.list() }).toEqual(before);
+    expect(await movements()).toEqual([]);
+    expect(await db.count('cardPayments')).toBe(0);
+  });
+
   it('un segundo toque no deshace otro pago', async () => {
     const { cardId } = await setup();
     await s.cards.payCard(cardId, input());
@@ -379,6 +404,23 @@ describe('borrar o editar una compra con pagos nuevos', () => {
     expect((await s.cards.debtSummary()).debt).toBe('600000');
     expect((await s.summary.projection('2026-12-31')).commitments.length).toBeGreaterThan(0);
     expect((await s.cards.previewCardPayment(cardId, { amount: '1000', paidOn: '2026-04-15', fromAccountId: accountId })).ok).toBe(true);
+  });
+
+  it('borrar una compra que recibió plata de más de un pago viejo: quedan el pago y sus movimientos, y la otra compra no cambia', async () => {
+    const { cardId, purchaseId } = await setup();
+    await s.cards.addPurchase({ cardId, description: 'TV', amount: '600000', installments: 6, purchaseDate: '2026-03-02', firstDueDate: '2026-04-15', category: 'Hogar', withoutInterest: true });
+    const start = await balance();
+    await seedOldPaymentWithMovements(cardId, purchaseId, 'SHORTEN');
+    expect((await s.cards.debtSummary()).debt).toBe('1500000');
+    expect(await s.cards.removePurchase(purchaseId)).toEqual({ ok: true });
+    expect(await db.count('cardPayments')).toBe(1);
+    expect((await movements()).map((m) => [m.id, m.amount])).toEqual([['pt-viejo-1-01', '300000'], ['pt-viejo-1-02', '24000']]);
+    expect((await s.cards.debtSummary()).debt).toBe('600000');
+    expect(await s.cards.paymentShortcuts(cardId, '2026-04-15')).toEqual({ ok: true, thisMonth: '100000', max: '600000' });
+    expect((await s.cards.list())[0]!.purchases).toMatchObject([{ description: 'TV', paidCount: 0, installmentCount: 6 }]);
+    expect(await s.cards.undoLastCardPayment(cardId)).toEqual({ ok: true });
+    expect(await balance()).toBe(start);
+    expect(await movements()).toEqual([]);
   });
 
   it('editar: solo descripción y categoría', async () => {

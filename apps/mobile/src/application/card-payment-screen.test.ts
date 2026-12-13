@@ -209,6 +209,21 @@ describe('lo que queda por pagar después del pago', () => {
     const partial = await s.cards.previewCardPayment(cardId, pay({ amount: '124000' }));
     expect(partial.ok && partial.preview.purchases.map((p) => p.paidOff)).toEqual([false]);
   });
+
+  it('una compra que vale menos pesos que cuotas no queda pagada si aún debe interés', async () => {
+    // $5 a 6 cuotas al 10 % MV: la cuota 6 no tiene capital, pero con un pago parcial de por medio sí genera $1 de interés.
+    await s.cards.createCard({ name: 'Visa', dueDay: 15, paymentAccountId: accountId, feeKind: 'NONE', rateBasis: 'MV', rateText: '10' });
+    const cardId = (await cardView()).id;
+    expect(await s.cards.addPurchase({ cardId, description: 'Chicle', amount: '5', installments: 6, purchaseDate: '2026-03-02', firstDueDate: '2026-04-15' })).toEqual({ ok: true });
+    now = APRIL_15;
+    expect(await s.cards.payCard(cardId, { ...pay({ amount: '1' }), paymentId: 'pago-1' })).toEqual({ ok: true });
+    now = new Date('2026-09-20T17:00:00Z');
+    expect(await s.cards.paymentShortcuts(cardId, '2026-09-20')).toEqual({ ok: true, thisMonth: '10', max: '10' });
+    const almost = await s.cards.previewCardPayment(cardId, pay({ amount: '9', paidOn: '2026-09-20' }));
+    expect(almost.ok && almost.preview.purchases).toMatchObject([{ capital: '5', interest: '4', paidOff: false }]);
+    const all = await s.cards.previewCardPayment(cardId, pay({ amount: '10', paidOn: '2026-09-20' }));
+    expect(all.ok && all.preview.purchases).toMatchObject([{ capital: '5', interest: '5', paidOff: true }]);
+  });
 });
 
 describe('el mismo pago con otros valores', () => {

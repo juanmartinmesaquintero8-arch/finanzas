@@ -9,12 +9,18 @@ let s: AppServices;
 let seq = 0;
 let accountId = '';
 let cardId = '';
-const now = new Date('2026-11-03T15:00:00Z');
+let now = new Date('2026-11-03T15:00:00Z');
+
+/** 1 de diciembre: el corte del 28 de noviembre ya pasó y la primera cuota vence el 18. */
+const DEC_1 = new Date('2026-12-01T17:00:00Z');
+const JAN_5 = new Date('2027-01-05T17:00:00Z');
 
 const LOCKED = 'Esta compra ya tiene cuotas pagadas: solo puedes cambiar la descripción y la categoría.';
+const INTEREST = 'Intereses y manejo';
 const OWED = 'Esta compra tiene comisión pendiente: págala con «Pagar tarjeta».';
 
 beforeEach(async () => {
+  now = new Date('2026-11-03T15:00:00Z');
   dbName = `card-commission-${Math.random()}`;
   db = await openFinanzasDb(dbName);
   seq = 0;
@@ -165,5 +171,226 @@ describe('sistema anterior de pago', () => {
     expect(await s.cards.addPurchase(advance({ commission: undefined }))).toEqual({ ok: true });
     const id = (await stored()).id;
     expect(await s.cards.payInstallment(id, { fromAccountId: accountId, paidOn: '2026-12-18' })).toEqual({ ok: true });
+  });
+});
+
+const pay = (over: Record<string, unknown> = {}) => ({ amount: '380000', paidOn: '2026-12-01', fromAccountId: accountId, paymentId: 'pg1', ...over });
+const movements = async () => (await db.getAll('transactions')).filter((t) => t.id.startsWith('pt-')).sort((a, b) => a.id.localeCompare(b.id));
+const rows = async () => (await movements()).map((t) => [t.id, t.description, t.amount, t.category]);
+const sumOfMovements = async () => (await movements()).reduce((sum, t) => sum + BigInt(t.amount), 0n).toString();
+
+/** Visa 2 % MV con manejo de 18.000 y dos compras: «Nevera» 12 × 100.000 con interés y «Sofá» 6 × 100.000 sin él. */
+async function cardWithFee(commissions: { nevera?: string; sofa?: string } = {}) {
+  expect(await s.cards.createCard({ name: 'Visa', dueDay: 18, cutDay: 28, paymentAccountId: accountId, feeKind: 'FIXED_MONTHLY', feeAmount: '18000', rateBasis: 'MV', rateText: '2' })).toEqual({ ok: true });
+  const visaId = (await s.cards.list()).find((c) => c.name === 'Visa')!.id;
+  const base = { cardId: visaId, category: 'Hogar', purchaseDate: '2026-11-03', firstDueDate: '2026-12-18' };
+  expect(await s.cards.addPurchase({ ...base, description: 'Nevera', amount: '1200000', installments: 12, commission: commissions.nevera })).toEqual({ ok: true });
+  expect(await s.cards.addPurchase({ ...base, description: 'Sofá', amount: '600000', installments: 6, withoutInterest: true, commission: commissions.sofa })).toEqual({ ok: true });
+  now = DEC_1;
+  return visaId;
+}
+
+describe('pagar sin comisión', () => {
+  it('dos compras, manejo y adelanto: los movimientos, sus ids y su orden son los de siempre', async () => {
+    const visaId = await cardWithFee();
+    expect(await s.cards.payCard(visaId, pay({ amount: '492000' }))).toEqual({ ok: true });
+    expect(await rows()).toEqual([
+      ['pt-pg1-01', 'Nevera (pago de tarjeta)', '250000', 'Hogar'],
+      ['pt-pg1-02', 'Intereses Nevera', '24000', INTEREST],
+      ['pt-pg1-03', 'Sofá (pago de tarjeta)', '200000', 'Hogar'],
+      ['pt-pg1-04', 'Manejo Visa (noviembre 2026)', '18000', INTEREST],
+    ]);
+    expect(await sumOfMovements()).toBe('492000');
+  });
+});
+
+describe('pagar la tarjeta con comisión', () => {
+  const CARD_CHANGED = 'La tarjeta cambió mientras registrabas el pago. Revisa el desglose e inténtalo de nuevo.';
+  const shortcuts = (on = '2026-12-01') => s.cards.paymentShortcuts(cardId, on);
+  const purchaseIdOf = async (description: string) => (await db.getAll('cardPurchases')).find((p) => p.description === description)!.id;
+
+  /** El avance de 8 × 125.000 con comisión de 5.000, visto el 1 de diciembre. */
+  async function advanceOnDec1() {
+    expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
+    now = DEC_1;
+    return (await stored()).id;
+  }
+
+  it('atajos el 1 dic: lo de este mes 130.000 y todo 1.005.000', async () => {
+    await advanceOnDec1();
+    expect(await shortcuts()).toEqual({ ok: true, thisMonth: '130000', max: '1005000' });
+  });
+
+  it('paga 380.000 sin elegir nada: capital con adelanto 375.000 y comisión 5.000 en «Intereses y manejo»', async () => {
+    await advanceOnDec1();
+    expect(await s.cards.payCard(cardId, pay({ mode: 'LOWER' }))).toEqual({ ok: true }); // El modo se ignora.
+    expect(await rows()).toEqual([
+      ['pt-pg1-01', 'Avance a cuenta (pago de tarjeta)', '375000', null],
+      ['pt-pg1-02', 'Avance a cuenta (comisión)', '5000', INTEREST],
+    ]);
+    expect(await sumOfMovements()).toBe('380000');
+    const [payment] = await db.getAll('cardPayments');
+    expect(payment).toMatchObject({ extraMode: null, transactionIds: ['pt-pg1-01', 'pt-pg1-02'] });
+  });
+
+  it('el desglose muestra el adelanto sin preguntar, y su firma incluye la comisión', async () => {
+    const id = await advanceOnDec1();
+    const result = await s.cards.previewCardPayment(cardId, pay());
+    expect(result.ok && result.preview).toMatchObject({
+      purchases: [{ purchaseId: id, interest: '0', capital: '125000', extraCapital: '250000', paidOff: false }],
+      extraCapital: '250000',
+      needsMode: false,
+      outcomes: [],
+      extraTargets: [],
+      extraPurchaseId: null,
+      signature: `380000|2026-12-01|C:${id}:5000|I:${id}:1:0:125000|I:${id}:2:0:125000|I:${id}:3:0:125000`,
+    });
+  });
+
+  it('comisión pagada en parte: un solo movimiento por lo pagado, y el resto se paga después', async () => {
+    await advanceOnDec1();
+    expect(await s.cards.payCard(cardId, pay({ amount: '3000' }))).toEqual({ ok: true });
+    expect(await rows()).toEqual([['pt-pg1-01', 'Avance a cuenta (comisión)', '3000', INTEREST]]);
+    expect(await shortcuts()).toEqual({ ok: true, thisMonth: '127000', max: '1002000' });
+    expect(await s.cards.payCard(cardId, pay({ amount: '127000', paymentId: 'pg2' }))).toEqual({ ok: true });
+    expect((await rows()).slice(1)).toEqual([
+      ['pt-pg2-01', 'Avance a cuenta (pago de tarjeta)', '125000', null],
+      ['pt-pg2-02', 'Avance a cuenta (comisión)', '2000', INTEREST],
+    ]);
+  });
+
+  it('comisión aún no facturada: se paga antes que el adelanto y también crea su movimiento', async () => {
+    expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
+    expect(await shortcuts('2026-11-03')).toEqual({ ok: true, thisMonth: '0', max: '1005000' });
+    expect(await s.cards.payCard(cardId, pay({ amount: '10000', paidOn: '2026-11-03' }))).toEqual({ ok: true });
+    expect(await rows()).toEqual([
+      ['pt-pg1-01', 'Avance a cuenta (pago de tarjeta)', '5000', null],
+      ['pt-pg1-02', 'Avance a cuenta (comisión)', '5000', INTEREST],
+    ]);
+    expect(await commissionCommitments()).toHaveLength(0);
+  });
+
+  it('por cada compra: capital con adelanto, interés y comisión; al final el manejo', async () => {
+    const visaId = await cardWithFee({ nevera: '5000', sofa: '7000' });
+    expect(await s.cards.payCard(visaId, pay({ amount: '504000' }))).toEqual({ ok: true });
+    const list = await rows();
+    const of = (name: string) => list.filter((r) => String(r[1]).includes(name)).map((r) => r.slice(1));
+    expect(of('Nevera')).toEqual([
+      ['Nevera (pago de tarjeta)', '250000', 'Hogar'],
+      ['Intereses Nevera', '24000', INTEREST],
+      ['Nevera (comisión)', '5000', INTEREST],
+    ]);
+    expect(of('Sofá')).toEqual([
+      ['Sofá (pago de tarjeta)', '200000', 'Hogar'],
+      ['Sofá (comisión)', '7000', INTEREST],
+    ]);
+    expect(list.map((r) => r[0])).toEqual(['pt-pg1-01', 'pt-pg1-02', 'pt-pg1-03', 'pt-pg1-04', 'pt-pg1-05', 'pt-pg1-06']);
+    expect(list[5]!.slice(1)).toEqual(['Manejo Visa (noviembre 2026)', '18000', INTEREST]);
+  });
+
+  it('con manejo, dos compras y adelanto, los movimientos suman exactamente cualquier pago', async () => {
+    const visaId = await cardWithFee({ nevera: '5000', sofa: '7000' });
+    const limits = await s.cards.paymentShortcuts(visaId, '2026-12-01');
+    if (!limits.ok) throw new Error(limits.error);
+    expect(limits).toMatchObject({ thisMonth: '254000', max: '1854000' });
+    // Cortes a mitad de cada parte: manejo, comisiones, interés, capital, adelanto y todo.
+    const amounts = ['1', '18000', '18001', '23000', '26500', '30000', '30001', '53999', '54000', '154001', '254000', '254001', '504000', '1853999', limits.max];
+    for (const [i, amount] of amounts.entries()) {
+      expect(await s.cards.payCard(visaId, pay({ amount, paymentId: `pg${i}` })), amount).toEqual({ ok: true });
+      expect(await sumOfMovements(), amount).toBe(amount);
+      expect(await s.cards.undoLastCardPayment(visaId), amount).toEqual({ ok: true });
+      expect(await movements(), amount).toEqual([]);
+    }
+    expect(await s.cards.paymentShortcuts(visaId, '2026-12-01')).toEqual(limits);
+  });
+
+  it('recorta la descripción del movimiento de la comisión a 160 caracteres', async () => {
+    expect(await s.cards.addPurchase(advance({ description: 'A'.repeat(160) }))).toEqual({ ok: true });
+    now = DEC_1;
+    expect(await s.cards.payCard(cardId, pay({ amount: '5000' }))).toEqual({ ok: true });
+    expect((await movements()).map((t) => t.description)).toEqual([`${'A'.repeat(160 - ' (comisión)'.length)} (comisión)`]);
+  });
+
+  it('REVIEW 2: deshacer quita el movimiento de la comisión y la comisión se vuelve a deber', async () => {
+    await advanceOnDec1();
+    const before = { shortcuts: await shortcuts(), commitments: await commissionCommitments() };
+    expect(before.commitments.map((c) => [c.date, c.amount.amount])).toEqual([['2026-12-18', '5000']]);
+    expect(await s.cards.payCard(cardId, pay())).toEqual({ ok: true });
+    expect((await movements()).map((t) => t.description)).toContain('Avance a cuenta (comisión)');
+    expect(await commissionCommitments()).toHaveLength(0);
+    expect(await s.cards.undoLastCardPayment(cardId, { paymentId: 'pg1' })).toEqual({ ok: true });
+    expect({ shortcuts: await shortcuts(), commitments: await commissionCommitments() }).toEqual(before);
+    expect(before.shortcuts).toEqual({ ok: true, thisMonth: '130000', max: '1005000' });
+    expect(await db.getAll('transactions')).toEqual([]);
+  });
+
+  it('el mismo pago enviado dos veces no escribe nada más', async () => {
+    await advanceOnDec1();
+    expect(await s.cards.payCard(cardId, pay())).toEqual({ ok: true });
+    const once = { payments: await db.getAll('cardPayments'), transactions: await db.getAll('transactions') };
+    expect(once.payments).toHaveLength(1);
+    expect(once.transactions).toHaveLength(2);
+    expect(await s.cards.payCard(cardId, pay())).toEqual({ ok: true });
+    expect({ payments: await db.getAll('cardPayments'), transactions: await db.getAll('transactions') }).toEqual(once);
+  });
+
+  it('el 5 ene, con las cuotas 2 y 3 adelantadas, lo de este mes es 0 y el máximo 625.000', async () => {
+    await advanceOnDec1();
+    expect(await s.cards.payCard(cardId, pay())).toEqual({ ok: true });
+    now = JAN_5;
+    expect(await shortcuts('2027-01-05')).toEqual({ ok: true, thisMonth: '0', max: '625000' });
+  });
+
+  it('cambiar la comisión entre el desglose y el pago: avisa y no escribe nada', async () => {
+    const id = await advanceOnDec1();
+    const shown = await s.cards.previewCardPayment(cardId, pay());
+    if (!shown.ok) throw new Error(shown.error);
+    expect(await s.cards.updatePurchase(id, advance({ commission: '7000' }))).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, pay({ expected: shown.preview.signature }))).toEqual({ ok: false, error: CARD_CHANGED });
+    expect(await db.getAll('cardPayments')).toEqual([]);
+    expect(await db.getAll('transactions')).toEqual([]);
+  });
+
+  it('la compra queda pagada solo si el pago cubre también toda la comisión', async () => {
+    const id = await advanceOnDec1();
+    const paidOff = async (amount: string) => {
+      const result = await s.cards.previewCardPayment(cardId, pay({ amount }));
+      if (!result.ok) throw new Error(result.error);
+      return result.preview.purchases.map((p) => p.paidOff);
+    };
+    expect(await paidOff('1004999')).toEqual([false]);
+    expect(await paidOff('1005000')).toEqual([true]);
+    // Un pago guardado que cubrió todo el capital pero no la comisión: solo falta la comisión.
+    await db.put('cardPayments', {
+      id: 'solo-capital',
+      cardId,
+      seq: 1,
+      paidOn: '2026-12-01T00:00:00.000Z',
+      fromAccountId: accountId,
+      total: '1000000',
+      currency: 'COP',
+      extraMode: null,
+      allocations: Array.from({ length: 8 }, (_, i) => ({ kind: 'INSTALLMENT' as const, purchaseId: id, number: i + 1, interest: '0', capital: '125000' })),
+      transactionIds: [],
+    });
+    expect(await shortcuts()).toEqual({ ok: true, thisMonth: '5000', max: '5000' });
+    expect(await paidOff('2000')).toEqual([false]);
+    expect(await paidOff('5000')).toEqual([true]);
+  });
+
+  it('antes del primer corte, pagar todo (con la comisión aún no facturada) la deja pagada', async () => {
+    expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
+    const all = await s.cards.previewCardPayment(cardId, pay({ amount: '1005000', paidOn: '2026-11-03' }));
+    expect(all.ok && all.preview.purchases.map((p) => p.paidOff)).toEqual([true]);
+    const almost = await s.cards.previewCardPayment(cardId, pay({ amount: '1004999', paidOn: '2026-11-03' }));
+    expect(almost.ok && almost.preview.purchases.map((p) => p.paidOff)).toEqual([false]);
+  });
+
+  it('con comisión y otra compra en la misma tarjeta, cada una dice si queda pagada', async () => {
+    await advanceOnDec1();
+    expect(await s.cards.addPurchase(advance({ description: 'Libro', amount: '40000', installments: 1, commission: '0' }))).toEqual({ ok: true });
+    const [avance, libro] = [await purchaseIdOf('Avance a cuenta'), await purchaseIdOf('Libro')];
+    const result = await s.cards.previewCardPayment(cardId, pay({ amount: '170000' }));
+    expect(result.ok && result.preview.purchases.map((p) => [p.purchaseId, p.paidOff]).sort()).toEqual([[avance, false], [libro, true]].sort());
   });
 });
