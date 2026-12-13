@@ -108,6 +108,11 @@ describe('copia v6: lo que trae el archivo', () => {
     expect(err(file({ cardPayments: [payment({ total: cop('50000'), allocations: [commission('0'), installment] })] }))).toBe(BAD_PAYMENT);
     expect(err(file({ cardPayments: [payment({ allocations: [{ kind: 'COMMISSION', amount: cop('5000') }, installment] })] }))).toBe(`${who} tiene un identificador que no es válido.`);
   });
+
+  it('una parte COMMISSION negativa, aunque la suma cuadre, o en otra moneda no es válida', () => {
+    expect(err(file({ cardPayments: [payment({ total: cop('49000'), allocations: [commission('-1000'), installment] })] }))).toBe(BAD_PAYMENT);
+    expect(err(file({ cardPayments: [payment({ allocations: [{ ...commission('5000'), amount: { amount: '5000', currency: 'USD' } }, installment] })] }))).toBe(BAD_PAYMENT);
+  });
 });
 
 describe('copia v6: la comisión pagada cuadra con la compra', () => {
