@@ -283,6 +283,13 @@ describe('writeCardPaymentEvent: la tarjeta y sus compras siguen como en el desg
     expect(await new IdbLedgerStore(db).writeCardPaymentEvent(0, p, movementsOf(p), [nevera()])).toBe('written');
   });
 
+  it('si la compra guardada no tiene comisión y la esperada sí, responde "changed"', async () => {
+    await db.put('cardPurchases', toStoredCardPurchase(nevera()));
+    const p = payment('x1', 1);
+    expect(await new IdbLedgerStore(db).writeCardPaymentEvent(0, p, movementsOf(p), [nevera({ commission: cop(5_000) })])).toBe('changed');
+    expect(await db.count('cardPayments')).toBe(0);
+  });
+
   it('si la comisión de una compra cambió entre el cálculo y la escritura, responde "changed"', async () => {
     await db.put('cardPurchases', toStoredCardPurchase(nevera({ commission: cop(5_000) })));
     const p = payment('x1', 1);

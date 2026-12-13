@@ -88,8 +88,8 @@ describe('repositorios de tarjetas y compras', () => {
   });
 });
 
-describe('comisi髇 de la compra', () => {
-  it('guarda y recupera la comisi髇; sin comisi髇 guarda null', async () => {
+describe('comisi贸n de la compra', () => {
+  it('guarda y recupera la comisi贸n; sin comisi贸n guarda null', async () => {
     const repo = new IdbCardPurchaseRepository(db);
     await repo.save(purchase({ commission: cop(5_000n) }));
     await repo.save(purchase({ id: 'p2' }));
@@ -99,7 +99,7 @@ describe('comisi髇 de la compra', () => {
     expect((await repo.findById('p2'))!.commission.amount).toBe(0n);
   });
 
-  it('una fila vieja sin el campo commission se lee con comisi髇 0', async () => {
+  it('una fila vieja sin el campo commission se lee con comisi贸n 0', async () => {
     const legacy: StoredCardPurchase = {
       id: 'old', cardId: 'c1', description: 'Viejo', category: null, amount: '100', currency: 'COP', installments: 1,
       purchaseDate: '2026-03-01T00:00:00.000Z', firstDueDate: '2026-04-15T00:00:00.000Z', monthlyRatePpm: 0, paidInstallments: 0, closedOn: null,
