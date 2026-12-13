@@ -96,7 +96,7 @@ function samePurchases(expected: readonly CardPurchase[], rows: readonly StoredC
   const byId = new Map(rows.map((r) => [r.id, r]));
   return expected.every((p) => {
     const row = byId.get(p.id);
-    return !!row && row.paidInstallments === p.paidInstallments && !!row.closedOn === p.isClosed && (row.closedOn ? row.closedOn === p.closedOn?.toISOString() : true);
+    return !!row && row.paidInstallments === p.paidInstallments && (row.commission ? BigInt(row.commission) : 0n) === p.commission.amount && !!row.closedOn === p.isClosed && (row.closedOn ? row.closedOn === p.closedOn?.toISOString() : true);
   });
 }
 

@@ -79,12 +79,15 @@ export interface StoredCardPurchase {
   closedOn: string | null;
   /** Día de pago de la tarjeta al crear la compra. Las filas anteriores a este campo no lo traen. */
   dueDayAnchor?: number | null;
+  /** Comisión de la compra (p. ej. avance) como texto de bigint; ausente o null = sin comisión. Las filas anteriores a este campo no lo traen. */
+  commission?: string | null;
 }
 
 /** Una parte de un pago de tarjeta, con los montos como string de bigint. */
 export type StoredAllocation =
   | { kind: 'INSTALLMENT'; purchaseId: string; number: number; interest: string; capital: string }
   | { kind: 'EXTRA'; purchaseId: string; capital: string }
+  | { kind: 'COMMISSION'; purchaseId: string; amount: string }
   | { kind: 'FEE'; month: string; amount: string };
 
 /** Pago a una tarjeta (evento) con su reparto. */

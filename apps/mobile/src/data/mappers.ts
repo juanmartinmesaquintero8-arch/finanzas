@@ -185,6 +185,7 @@ export function toStoredCardPurchase(p: CardPurchase): StoredCardPurchase {
     paidInstallments: p.paidInstallments,
     closedOn: p.closedOn?.toISOString() ?? null,
     dueDayAnchor: p.dueDayAnchor ?? null,
+    commission: p.commission.isZero() ? null : p.commission.amount.toString(),
   };
 }
 
@@ -202,12 +203,14 @@ export function toCardPurchase(row: StoredCardPurchase): CardPurchase {
     paidInstallments: row.paidInstallments,
     closedOn: row.closedOn ? parseDay(row.closedOn) : undefined,
     dueDayAnchor: row.dueDayAnchor ?? undefined,
+    commission: row.commission ? Money.of(BigInt(row.commission), row.currency) : undefined,
   });
 }
 
 function toStoredAllocation(a: Allocation): StoredAllocation {
   if (a.kind === 'INSTALLMENT') return { kind: a.kind, purchaseId: a.purchaseId, number: a.number, interest: a.interest.amount.toString(), capital: a.capital.amount.toString() };
   if (a.kind === 'EXTRA') return { kind: a.kind, purchaseId: a.purchaseId, capital: a.capital.amount.toString() };
+  if (a.kind === 'COMMISSION') return { kind: a.kind, purchaseId: a.purchaseId, amount: a.amount.amount.toString() };
   return { kind: a.kind, month: a.month, amount: a.amount.amount.toString() };
 }
 
@@ -215,6 +218,7 @@ function toAllocation(a: StoredAllocation, currency: string): Allocation {
   const money = (v: string) => Money.of(BigInt(v), currency);
   if (a.kind === 'INSTALLMENT') return { kind: a.kind, purchaseId: a.purchaseId, number: a.number, interest: money(a.interest), capital: money(a.capital) };
   if (a.kind === 'EXTRA') return { kind: a.kind, purchaseId: a.purchaseId, capital: money(a.capital) };
+  if (a.kind === 'COMMISSION') return { kind: a.kind, purchaseId: a.purchaseId, amount: money(a.amount) };
   return { kind: a.kind, month: a.month, amount: money(a.amount) };
 }
 
