@@ -260,13 +260,12 @@ function dueSoonAfter(due: readonly DueItem[], afterOverdue: bigint): CardPaymen
 
 /** Firma estable de un reparto: si cambia algo de lo que se mostró, cambia la firma. */
 function signatureOf(total: Money, paidOn: Date, allocations: readonly Allocation[]): string {
-  const parts = allocations.map((a) =>
-    a.kind === 'FEE'
-      ? `F:${a.month}:${a.amount.amount}`
-      : a.kind === 'EXTRA'
-        ? `E:${a.purchaseId}:${a.capital.amount}`
-        : `I:${a.purchaseId}:${a.number}:${a.interest.amount}:${a.capital.amount}`,
-  );
+  const parts = allocations.map((a) => {
+    if (a.kind === 'FEE') return `F:${a.month}:${a.amount.amount}`;
+    if (a.kind === 'COMMISSION') return `C:${a.purchaseId}:${a.amount.amount}`;
+    if (a.kind === 'EXTRA') return `E:${a.purchaseId}:${a.capital.amount}`;
+    return `I:${a.purchaseId}:${a.number}:${a.interest.amount}:${a.capital.amount}`;
+  });
   return [total.amount.toString(), isoDay(paidOn), ...parts].join('|');
 }
 
@@ -655,17 +654,6 @@ export class CardService {
       const due = cardDue(card, purchases, payments, paidOn);
       const overdue = due.filter((i) => i.overdue).reduce((sum, i) => sum + i.amount.amount, 0n);
       const pendingCapital = new Map(purchaseBalances(card, purchases, payments, paidOn).map((b) => [b.purchase.id, b.pendingCapital.amount]));
-      const firstExtra = preview.allocations.find((a) => a.kind === 'EXTRA');
-      // Mismo orden que sugiere el dominio para la plata de más: mayor tasa, luego la compra más antigua.
-      const targets = purchaseBalances(card, purchases, payments, paidOn)
-        .filter((b) => b.extraCapacity.isPositive())
-        .map((b) => b.purchase)
-        .sort((a, b) => b.monthlyRatePpm - a.monthlyRatePpm || a.purchaseDate.getTime() - b.purchaseDate.getTime() || a.id.localeCompare(b.id));
-      const outcomeView = (o: PaymentPreview['outcomes'][number]['SHORTEN']) => ({
-        remainingInstallments: o.remainingInstallments,
-        nextInstallment: o.nextInstallment.amount.toString(),
-        endDate: o.lastDueDate && isoDay(o.lastDueDate),
-      });
       const view: CardPaymentPreview = {
         total: amount.amount.toString(),
         max: maxPayment(card, purchases, payments, paidOn, CURRENCY).amount.toString(),
@@ -675,18 +663,19 @@ export class CardService {
           description: names.get(p.purchaseId) ?? '',
           interest: p.interest.amount.toString(),
           capital: p.capital.amount.toString(),
-          extraCapital: p.extraCapital.amount.toString(),
+          extraCapital: p.advanceCapital.amount.toString(),
           // Todo su capital pendiente queda cubierto: lo debido va antes que el capital, así que no queda nada.
-          paidOff: p.capital.amount + p.extraCapital.amount === pendingCapital.get(p.purchaseId),
+          paidOff: p.capital.amount + p.advanceCapital.amount === pendingCapital.get(p.purchaseId),
         })),
-        extraCapital: preview.extraCapital.amount.toString(),
-        needsMode: preview.extraCapital.isPositive(),
-        outcomes: preview.outcomes.map((o) => ({ purchaseId: o.purchaseId, SHORTEN: outcomeView(o.SHORTEN), LOWER: outcomeView(o.LOWER) })),
+        // La plata de más siempre adelanta las próximas cuotas: no hay nada que elegir.
+        extraCapital: preview.advance.amount.toString(),
+        needsMode: false,
+        outcomes: [],
+        extraPurchaseId: null,
+        extraTargets: [],
         // Lo vencido se reparte antes que todo lo demás: lo que el pago no alcanza a cubrir sigue vencido.
         pending: (overdue > amount.amount ? overdue - amount.amount : 0n).toString(),
         dueSoon: dueSoonAfter(due, amount.amount > overdue ? amount.amount - overdue : 0n),
-        extraPurchaseId: firstExtra?.kind === 'EXTRA' ? firstExtra.purchaseId : null,
-        extraTargets: firstExtra ? targets.map((p) => ({ purchaseId: p.id, description: p.description })) : [],
         signature: signatureOf(amount, paidOn, preview.allocations),
       };
       return { ok: true, preview: view };
@@ -696,8 +685,9 @@ export class CardService {
   }
 
   /**
-   * Pago único a la tarjeta: reparte el valor (lo vencido, lo del periodo y la plata de más) y guarda el pago
-   * con sus movimientos en una sola escritura. Repetir el mismo `paymentId` no registra nada más.
+   * Pago único a la tarjeta: reparte el valor (lo vencido, lo del periodo y el adelanto de las próximas cuotas) y guarda
+   * el pago con sus movimientos en una sola escritura. Repetir el mismo `paymentId` no registra nada más.
+   * `input.mode` se acepta pero no se usa: la plata de más siempre es adelanto.
    */
   payCard(cardId: string, input: CardPaymentInput): Promise<ActionResult> {
     return writeAction(this.ctx, async () => {
@@ -731,7 +721,6 @@ export class CardService {
         paidOn,
         fromAccountId: input.fromAccountId,
         total: amount,
-        extraMode: input.mode,
         allocations: preview.allocations,
         transactionIds: movements.map((t) => t.id),
       });
@@ -774,12 +763,12 @@ export class CardService {
     const amount = parseMoney(input.amount);
     const paidOn = parseCardDate(input.paidOn);
     validatePaymentDate(paidOn, payments, parseDay(todayISO(this.ctx.now())));
-    const preview = paymentPreview(card, purchases, payments, paidOn, amount, { extraPurchaseId: input.extraPurchaseId });
+    const preview = paymentPreview(card, purchases, payments, paidOn, amount);
     return { amount, paidOn, preview };
   }
 
   /**
-   * Movimientos de un pago único: por cada compra, el capital (con su categoría) y el interés; luego cada
+   * Movimientos de un pago único: por cada compra, el capital con su adelanto (con su categoría) y el interés; luego cada
    * cuota de manejo. Los de valor cero no se crean. Ids `pt-<pago>-<nn>` en ese orden.
    */
   private cardPaymentMovements(card: CreditCard, purchases: readonly CardPurchase[], preview: PaymentPreview, paymentId: string, accountId: string, date: Date): Transaction[] {
@@ -787,7 +776,7 @@ export class CardService {
     const parts: { amount: Money; description: string; category?: string }[] = [];
     for (const p of preview.purchases) {
       const purchase = byId.get(p.purchaseId)!;
-      parts.push({ amount: p.capital.add(p.extraCapital), description: fitDescription(purchase.description, ' (pago de tarjeta)'), category: purchase.category });
+      parts.push({ amount: p.capital.add(p.advanceCapital), description: fitDescription(purchase.description, ' (pago de tarjeta)'), category: purchase.category });
       parts.push({ amount: p.interest, description: fitDescription(`Intereses ${purchase.description}`, ''), category: INTEREST_CATEGORY });
     }
     for (const fee of preview.fees) {

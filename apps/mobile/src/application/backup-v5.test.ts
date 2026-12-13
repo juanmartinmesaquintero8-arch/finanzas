@@ -76,21 +76,37 @@ describe('copia v5: pagos de tarjeta', () => {
     expect(parsed.snapshot.cardPayments[0]!.paidOn.toISOString()).toBe('2026-04-15T00:00:00.000Z');
   });
 
-  it('ida y vuelta: pagos parcial, con plata de más y con manejo; todo queda igual', async () => {
+  it('ida y vuelta: pagos parcial, con manejo, uno viejo con plata de más (EXTRA + LOWER) y uno con adelanto; todo queda igual', async () => {
     await s.accounts.create({ name: 'Banco', type: 'BANK', initialBalance: '5000000' });
     const [a] = await s.accounts.list();
     await s.cards.createCard({ name: 'Visa', dueDay: 15, paymentAccountId: a!.id, feeKind: 'FIXED_MONTHLY', feeAmount: '18000', rateBasis: 'MV', rateText: '2' });
     const [c] = await s.cards.list();
     await s.cards.addPurchase({ cardId: c!.id, description: 'Nevera', amount: '1200000', installments: 12, purchaseDate: '2026-03-02', firstDueDate: '2026-04-15', category: 'Hogar' });
     now = new Date('2026-04-15T15:00:00Z');
-    const pay = (paymentId: string, amount: string, mode?: 'SHORTEN' | 'LOWER') => s.cards.payCard(c!.id, { paymentId, amount, paidOn: '2026-04-15', fromAccountId: a!.id, mode });
+    const pay = (paymentId: string, amount: string) => s.cards.payCard(c!.id, { paymentId, amount, paidOn: '2026-04-15', fromAccountId: a!.id });
     expect(await pay('pago-1', '50000')).toEqual({ ok: true });
     expect(await pay('pago-2', '92000')).toEqual({ ok: true });
-    expect(await pay('pago-3', '300000', 'LOWER')).toEqual({ ok: true });
+    // Así guardaba la versión anterior un pago con plata de más bajando la cuota, con su movimiento.
+    const purchaseId = (await db.getAll('cardPurchases'))[0]!.id;
+    const old = {
+      id: 'pago-3',
+      cardId: c!.id,
+      seq: 3,
+      paidOn: '2026-04-15T00:00:00.000Z',
+      fromAccountId: a!.id,
+      total: '300000',
+      currency: 'COP',
+      extraMode: 'LOWER' as const,
+      allocations: [{ kind: 'EXTRA' as const, purchaseId, capital: '300000' }],
+      transactionIds: ['pt-pago-3-01'],
+    };
+    await db.put('transactions', { ...(await db.get('transactions', 'pt-pago-1-01'))!, id: 'pt-pago-3-01', amount: '300000', description: 'Nevera (pago de tarjeta)', category: 'Hogar' });
+    await db.put('cardPayments', old);
+    expect(await pay('pago-4', '50000')).toEqual({ ok: true });
 
     const { text, problem } = await s.backup.create();
     expect(problem).toBeNull();
-    expect(JSON.parse(text).cardPayments).toHaveLength(3);
+    expect(JSON.parse(text).cardPayments).toHaveLength(4);
     const parsed = parseBackup(text);
     if (!parsed.ok) throw new Error(parsed.error);
 
@@ -99,6 +115,7 @@ describe('copia v5: pagos de tarjeta', () => {
     try {
       const other = createServices({ db: otherDb, now: () => now, newId: () => `o-${++seq}` });
       expect(await other.backup.restore(parsed.snapshot)).toEqual({ ok: true });
+      expect(await otherDb.get('cardPayments', 'pago-3')).toEqual(old);
       expect(await new IdbCardPaymentRepository(otherDb).findAll()).toEqual(await new IdbCardPaymentRepository(db).findAll());
       expect(await other.cards.list()).toEqual(await s.cards.list());
       expect(await other.summary.projection('2026-12-31')).toEqual(await s.summary.projection('2026-12-31'));

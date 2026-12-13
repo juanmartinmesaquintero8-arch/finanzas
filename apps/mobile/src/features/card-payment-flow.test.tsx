@@ -61,18 +61,16 @@ describe('Pagar tarjeta de punta a punta', () => {
     );
     expect(screen.queryByRole('button', { name: 'Deshacer último pago: Nevera' })).toBeNull();
 
-    // 2) Plata de más: se pregunta y por defecto termina antes.
+    // 2) Plata de más: no se pregunta nada; adelanta las próximas cuotas.
     await pay('500000');
-    expect(screen.getByRole('radiogroup', { name: /^Te sobran \$\d{1,3}(\.\d{3})*\. ¿Qué quieres hacer con esa plata\?$/ })).toBeInTheDocument();
-    const shorten = screen.getByRole('radio', { name: 'Terminar antes' });
-    expect(shorten).toBeChecked();
-    expect(shorten).toHaveAccessibleDescription(/^Pagas las mismas cuotas, pero Nevera termina en [a-z]+ de \d{4}\. Te ahorras más intereses\.$/);
-    expect(screen.getByRole('radio', { name: 'Bajar la cuota' })).toHaveAccessibleDescription(/^Terminas en la misma fecha y la próxima cuota baja a \$[\d.]+\.$/);
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
+    // Interés de la cuota 2 (22.000); el resto es capital: 24.000 vencidos, 100.000 de la cuota 2 y 354.000 de adelanto.
+    expect(screen.getByText((_, el) => el?.tagName === 'LI' && el.textContent === 'Nevera: $478.000 de capital y $22.000 de intereses')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
     expect(await screen.findByText('Pago registrado.')).toBeInTheDocument();
     await vi.waitFor(() => expect(screen.queryByText(/^Vencido/)).toBeNull());
-    const debtAfter = (await services.cards.debtSummary()).debt;
-    expect(BigInt(debtAfter)).toBeLessThan(1_124_000n);
+    expect((await services.cards.debtSummary()).debt).toBe('646000');
 
     // 3) Deshacer el último: vuelve lo que había antes de ese pago.
     await userEvent.click(screen.getByRole('button', { name: 'Deshacer último pago de la tarjeta Visa' }));

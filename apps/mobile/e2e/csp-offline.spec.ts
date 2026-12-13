@@ -197,13 +197,12 @@ test('tarjetas: crea tarjeta y compra, paga parcial, paga con plata de más y de
   await expect(page.getByText('Pago registrado.')).toBeVisible();
   await expect(card.getByText('Vencido $24.000')).toBeVisible();
 
-  // 3) Pago con plata de más: se pregunta y queda «Terminar antes».
+  // 3) Pago con plata de más: adelanta las próximas cuotas, sin preguntar nada.
   await card.getByRole('button', { name: 'Pagar tarjeta Mi Visa' }).click();
   await page.getByLabel('¿Cuánto pagaste?').fill('500000');
   await page.getByRole('button', { name: 'Continuar' }).click();
   await expect(page.getByRole('heading', { name: 'Así se reparte tu pago de $500.000' })).toBeVisible();
-  await expect(page.getByRole('radiogroup', { name: /^Te sobran \$[\d.]+\. ¿Qué quieres hacer con esa plata\?$/ })).toBeVisible();
-  await expect(page.getByRole('radio', { name: 'Terminar antes' })).toBeChecked();
+  await expect(page.getByRole('radiogroup')).toHaveCount(0);
   await page.getByRole('button', { name: 'Sí, registrar el pago' }).click();
   await expect(page.getByText('Pago registrado.')).toBeVisible();
   await expect(card.getByText(/^Vencido/)).toHaveCount(0);

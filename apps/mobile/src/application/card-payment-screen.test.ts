@@ -87,28 +87,22 @@ describe('desglose para la pantalla', () => {
     expect(result.ok && result.preview.pending).toBe('24000');
   });
 
-  it('plata de más: la compra sugerida, las que pueden recibirla y la fecha final de cada opción', async () => {
+  it('plata de más: es adelanto, sin destino ni opciones', async () => {
     const { cardId, purchaseId } = await setup();
     const sofaId = await addSofa(cardId);
+    // Se deben 224.000 (124.000 de la Nevera y 100.000 del Sofá); los otros 400.000 adelantan las cuotas de mayo y junio de las dos.
     const result = await s.cards.previewCardPayment(cardId, pay({ amount: '624000' }));
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const { preview } = result;
-    expect(preview.extraPurchaseId).toBe(purchaseId);
-    expect(preview.extraTargets).toEqual([
-      { purchaseId, description: 'Nevera' },
-      { purchaseId: sofaId, description: 'Sofá' },
-    ]);
-    expect(preview.outcomes[0]).toMatchObject({ purchaseId, SHORTEN: { endDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }, LOWER: { endDate: '2027-03-15' } });
-    expect(preview.signature).toEqual(expect.any(String));
-  });
-
-  it('elegir otra compra cambia el destino de la plata de más', async () => {
-    const { cardId } = await setup();
-    const sofaId = await addSofa(cardId);
-    const result = await s.cards.previewCardPayment(cardId, pay({ amount: '624000', extraPurchaseId: sofaId }));
-    expect(result.ok && result.preview.extraPurchaseId).toBe(sofaId);
-    expect(result.ok && result.preview.outcomes.map((o) => o.purchaseId)).toEqual([sofaId]);
+    expect(result.ok && result.preview).toMatchObject({
+      purchases: [
+        { purchaseId, interest: '24000', capital: '100000', extraCapital: '200000', paidOff: false },
+        { purchaseId: sofaId, interest: '0', capital: '100000', extraCapital: '200000', paidOff: false },
+      ],
+      extraCapital: '400000',
+      needsMode: false,
+      outcomes: [],
+      extraPurchaseId: null,
+      extraTargets: [],
+    });
   });
 });
 
@@ -118,12 +112,12 @@ describe('lo confirmado es lo mostrado', () => {
     const shown = await s.cards.previewCardPayment(cardId, pay({ amount: '624000' }));
     if (!shown.ok) throw new Error(shown.error);
     await addSofa(cardId);
-    expect(await s.cards.payCard(cardId, { ...pay({ amount: '624000', mode: 'SHORTEN' }), paymentId: 'pago-1', expected: shown.preview.signature })).toEqual({ ok: false, error: CARD_CHANGED });
+    expect(await s.cards.payCard(cardId, { ...pay({ amount: '624000' }), paymentId: 'pago-1', expected: shown.preview.signature })).toEqual({ ok: false, error: CARD_CHANGED });
     expect(await db.getAll('cardPayments')).toEqual([]);
 
     const again = await s.cards.previewCardPayment(cardId, pay({ amount: '624000' }));
     if (!again.ok) throw new Error(again.error);
-    expect(await s.cards.payCard(cardId, { ...pay({ amount: '624000', mode: 'SHORTEN' }), paymentId: 'pago-1', expected: again.preview.signature })).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, { ...pay({ amount: '624000' }), paymentId: 'pago-1', expected: again.preview.signature })).toEqual({ ok: true });
   });
 });
 
@@ -151,10 +145,26 @@ describe('la lista con pagos nuevos', () => {
     expect(card.next).toEqual({ amount: '74000', date: '2026-04-15' });
   });
 
-  it('terminar antes reduce las cuotas que se ven', async () => {
-    const { cardId } = await setup();
-    expect(await s.cards.payCard(cardId, { ...pay({ amount: '324000', mode: 'SHORTEN' }), paymentId: 'pago-1' })).toEqual({ ok: true });
-    expect((await cardView()).purchases[0]).toMatchObject({ paidCount: 1, installmentCount: 10 });
+  it('un pago viejo que terminaba antes sigue reduciendo las cuotas que se ven', async () => {
+    const { cardId, purchaseId } = await setup();
+    await db.put('cardPayments', {
+      id: 'viejo-1',
+      cardId,
+      seq: 1,
+      paidOn: '2026-04-15T00:00:00.000Z',
+      fromAccountId: accountId,
+      total: '324000',
+      currency: 'COP',
+      extraMode: 'SHORTEN',
+      allocations: [
+        { kind: 'INSTALLMENT', purchaseId, number: 1, interest: '24000', capital: '100000' },
+        { kind: 'EXTRA', purchaseId, capital: '200000' },
+      ],
+      transactionIds: [],
+    });
+    const card = await cardView();
+    expect(card.lastCardPayment).toEqual({ id: 'viejo-1', total: '324000', paidOn: '2026-04-15' });
+    expect(card.purchases[0]).toMatchObject({ paidCount: 1, installmentCount: 10 });
   });
 });
 
@@ -221,13 +231,14 @@ describe('borrar una compra que recibió plata de un pago nuevo', () => {
     await addSofa(cardId);
     const balance = async () => (await s.summary.projection('2026-04-15')).netWorth.amount;
     const start = await balance();
-    expect(await s.cards.payCard(cardId, { ...pay({ amount: '624000', mode: 'SHORTEN' }), paymentId: 'pago-1' })).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, { ...pay({ amount: '624000' }), paymentId: 'pago-1' })).toEqual({ ok: true });
     expect(await s.cards.removePurchase(purchaseId)).toEqual({ ok: true });
 
     const card = await cardView();
     expect(card.purchases.map((p) => p.description)).toEqual(['Sofá']);
     expect(card.overdue).toBe('0');
-    expect((await s.cards.debtSummary()).debt).toBe('500000');
+    // Al Sofá le tocaron su cuota 1 y el adelanto de la 2 y la 3: 600.000 − 300.000.
+    expect((await s.cards.debtSummary()).debt).toBe('300000');
     expect((await s.cards.paymentShortcuts(cardId, '2026-04-15')).ok).toBe(true);
 
     expect(await s.cards.undoLastCardPayment(cardId, { paymentId: 'pago-1' })).toEqual({ ok: true });

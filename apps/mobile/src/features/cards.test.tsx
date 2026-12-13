@@ -57,16 +57,17 @@ describe('Programados: Tarjetas', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Sí, guardar la compra' }));
 
     expect(await screen.findByText('Debes en total $1.200.000')).toBeInTheDocument();
-    // Aún no vence nada (la 1 es del 15 de abril): todo lo que se paga es plata de más.
+    // Aún no vence nada (la 1 es del 15 de abril): todo lo que se paga es adelanto, sin preguntar nada.
     await userEvent.click(screen.getByRole('button', { name: 'Pagar tarjeta Visa Bancolombia' }));
     await userEvent.type(await screen.findByLabelText('¿Cuánto pagaste?'), '100000');
     await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
     expect(await screen.findByRole('heading', { name: 'Así se reparte tu pago de $100.000' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Terminar antes' })).toBeChecked();
+    expect(screen.queryByRole('radiogroup')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
     expect(await screen.findByText('Pago registrado.')).toBeInTheDocument();
     expect(await screen.findByText('Debes en total $1.100.000')).toBeInTheDocument();
-    expect(screen.getByText('Pagadas 0 · faltan 11')).toBeInTheDocument();
+    // El plan no se recorta: la cuota 1 aún debe su interés, que ya bajó a 22.000 (2 % de 1.100.000).
+    expect(screen.getByText('Pagadas 0 · faltan 12')).toBeInTheDocument();
     expect((await services.transactions.page({})).items).toHaveLength(1);
     expect((await services.summary.projection('2026-03-31')).netWorth.amount).toBe('4900000');
   });

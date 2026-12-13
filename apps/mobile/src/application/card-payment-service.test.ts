@@ -15,6 +15,7 @@ let now = new Date('2026-03-10T15:00:00Z');
 
 /** 15 de abril a las 8 p. m. en Colombia: en UTC ya es 16 de abril. */
 const APRIL_15_8PM = new Date('2026-04-16T01:00:00Z');
+const MAY_10 = new Date('2026-05-10T17:00:00Z');
 
 const LEGACY = 'Esta tarjeta ya usa el pago único. Para corregir, usa «Deshacer último pago de la tarjeta».';
 const IN_PAYMENT = 'Este pago es parte de un pago de tarjeta. Para deshacerlo, usa «Deshacer último pago de la tarjeta».';
@@ -44,6 +45,25 @@ async function setup(over: Record<string, unknown> = {}) {
   const purchaseId = (await db.getAll('cardPurchases'))[0]!.id;
   now = APRIL_15_8PM;
   return { cardId, purchaseId };
+}
+
+/** Un pago de 324.000 tal como lo guardaba la versión anterior: la cuota 1 completa y 200.000 de plata de más. */
+async function seedOldPayment(cardId: string, purchaseId: string, extraMode: 'SHORTEN' | 'LOWER') {
+  await db.put('cardPayments', {
+    id: 'viejo-1',
+    cardId,
+    seq: 1,
+    paidOn: '2026-04-15T00:00:00.000Z',
+    fromAccountId: accountId,
+    total: '324000',
+    currency: 'COP',
+    extraMode,
+    allocations: [
+      { kind: 'INSTALLMENT', purchaseId, number: 1, interest: '24000', capital: '100000' },
+      { kind: 'EXTRA', purchaseId, capital: '200000' },
+    ],
+    transactionIds: [],
+  });
 }
 
 const input = (over: Record<string, unknown> = {}) => ({ paymentId: 'pago-1', amount: '50000', paidOn: '2026-04-15', fromAccountId: accountId, ...over });
@@ -85,25 +105,49 @@ describe('payCard: reparte un pago y lo guarda en una sola escritura', () => {
     expect((await movements()).map((m) => [m.id, m.amount, m.description])).toEqual([['pt-pago-1-01', '24000', 'Intereses Nevera']]);
   });
 
-  it('plata de más terminando antes: un solo capital por compra y quedan menos cuotas', async () => {
+  it('plata de más: adelanta las próximas cuotas por fecha, con un solo capital por compra y sin recortar el plan', async () => {
     const { cardId, purchaseId } = await setup();
-    expect(await s.cards.payCard(cardId, input({ amount: '324000', mode: 'SHORTEN' }))).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, input({ amount: '324000' }))).toEqual({ ok: true });
     expect((await movements()).map((m) => [m.id, m.amount, m.category])).toEqual([['pt-pago-1-01', '300000', 'Hogar'], ['pt-pago-1-02', '24000', INTEREST]]);
+    expect((await s.cards.debtSummary()).debt).toBe('900000');
+    // Las cuotas 2 y 3 siguen en su fecha y solo deben su interés (2 % de 900.000); la 4 sigue completa.
+    const commitments = (await s.summary.projection('2027-12-31')).commitments.filter((c) => c.scheduledExpenseId === purchaseId);
+    expect(commitments).toHaveLength(11);
+    expect(commitments.slice(0, 3).map((c) => [c.description, c.date, c.amount.amount])).toEqual([
+      ['Nevera (cuota 2/12)', '2026-05-15', '18000'],
+      ['Nevera (cuota 3/12)', '2026-06-15', '18000'],
+      ['Nevera (cuota 4/12)', '2026-07-15', '118000'],
+    ]);
+  });
+
+  it('un pago viejo con plata de más terminando antes se sigue leyendo igual', async () => {
+    const { cardId, purchaseId } = await setup();
+    await seedOldPayment(cardId, purchaseId, 'SHORTEN');
     const [event] = await new IdbCardPaymentRepository(db).findByCard(cardId);
     expect(event!.extraMode).toBe('SHORTEN');
     expect((await s.cards.debtSummary()).debt).toBe('900000');
     const commitments = (await s.summary.projection('2027-12-31')).commitments.filter((c) => c.scheduledExpenseId === purchaseId);
     expect(commitments).toHaveLength(9);
     expect(commitments[0]!.description).toBe('Nevera (cuota 2/10)');
+    expect((await s.cards.list())[0]!.purchases[0]).toMatchObject({ paidCount: 1, installmentCount: 10, next: { number: 2, dueDate: '2026-05-15', total: '118000' } });
+    expect(await s.cards.paymentShortcuts(cardId, '2026-04-15')).toEqual({ ok: true, thisMonth: '0', max: '900000' });
+    now = MAY_10;
+    expect(await s.cards.paymentShortcuts(cardId, '2026-05-10')).toEqual({ ok: true, thisMonth: '118000', max: '918000' });
   });
 
-  it('plata de más bajando la cuota: mismas cuotas, más baratas', async () => {
+  it('un pago viejo con plata de más bajando la cuota se sigue leyendo igual', async () => {
     const { cardId, purchaseId } = await setup();
-    expect(await s.cards.payCard(cardId, input({ amount: '324000', mode: 'LOWER' }))).toEqual({ ok: true });
+    await seedOldPayment(cardId, purchaseId, 'LOWER');
+    const [event] = await new IdbCardPaymentRepository(db).findByCard(cardId);
+    expect(event!.extraMode).toBe('LOWER');
     const commitments = (await s.summary.projection('2027-12-31')).commitments.filter((c) => c.scheduledExpenseId === purchaseId);
     expect(commitments).toHaveLength(11);
     // 900.000 / 11 = 81.818 (las 2 primeras llevan 81.819) + interés sobre 900.000 al 2 %.
     expect(commitments[0]!.amount.amount).toBe(String(81_819 + 18_000));
+    expect((await s.cards.list())[0]!.purchases[0]).toMatchObject({ paidCount: 1, installmentCount: 12, next: { number: 2, dueDate: '2026-05-15', total: '99819' } });
+    expect(await s.cards.paymentShortcuts(cardId, '2026-04-15')).toEqual({ ok: true, thisMonth: '0', max: '900000' });
+    now = MAY_10;
+    expect(await s.cards.paymentShortcuts(cardId, '2026-05-10')).toEqual({ ok: true, thisMonth: '99819', max: '918000' });
   });
 
   it('con manejo: un movimiento por cada cuota de manejo pagada', async () => {
@@ -156,16 +200,18 @@ describe('payCard: validaciones', () => {
   it('monto: mayor que cero y hasta el máximo, con el mensaje del dominio', async () => {
     const { cardId } = await setup();
     expect(await s.cards.payCard(cardId, input({ amount: '0' }))).toEqual({ ok: false, error: 'El pago debe ser mayor que cero.' });
-    expect(await s.cards.payCard(cardId, input({ amount: '1224001', mode: 'SHORTEN' }))).toEqual({ ok: false, error: 'El máximo que puedes pagar es $1.224.000.' });
-    expect(await s.cards.payCard(cardId, input({ amount: '1224000', mode: 'SHORTEN' }))).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, input({ amount: '1224001' }))).toEqual({ ok: false, error: 'El máximo que puedes pagar es $1.224.000.' });
+    expect(await s.cards.payCard(cardId, input({ amount: '1224000' }))).toEqual({ ok: true });
     expect(await db.count('cardPayments')).toBe(1);
   });
 
-  it('plata de más: el modo se pide si y solo si la hay', async () => {
+  it('el modo enviado se ignora y el pago se guarda sin modo', async () => {
     const { cardId } = await setup();
-    expect(await s.cards.payCard(cardId, input({ amount: '324000' }))).toEqual({ ok: false, error: 'Elige qué hacer con la plata de más.' });
-    expect(await s.cards.payCard(cardId, input({ mode: 'SHORTEN' }))).toEqual({ ok: false, error: 'Solo se elige qué hacer con la plata de más cuando la hay.' });
-    expect(await db.count('cardPayments')).toBe(0);
+    expect(await s.cards.payCard(cardId, input({ mode: 'SHORTEN' }))).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, input({ paymentId: 'pago-2', amount: '274000', mode: 'LOWER' }))).toEqual({ ok: true });
+    const rows = await db.getAll('cardPayments');
+    expect(rows.map((p) => [p.id, p.extraMode])).toEqual([['pago-1', null], ['pago-2', null]]);
+    expect(rows.flatMap((p) => p.allocations.map((a) => a.kind))).not.toContain('EXTRA');
   });
 
   it('fechas por el día de Colombia: a las 8 p. m. del 15 el pago cuenta para el 15, y el 16 aún es futuro', async () => {
@@ -209,19 +255,13 @@ describe('previewCardPayment', () => {
         fees: [],
         purchases: [{ purchaseId, description: 'Nevera', interest: '24000', capital: '100000', extraCapital: '200000', paidOff: false }],
         extraCapital: '200000',
-        needsMode: true,
-        outcomes: [
-          {
-            purchaseId,
-            SHORTEN: { remainingInstallments: 9, nextInstallment: '118000', endDate: '2027-01-15' },
-            LOWER: { remainingInstallments: 11, nextInstallment: String(81_819 + 18_000), endDate: '2027-03-15' },
-          },
-        ],
+        needsMode: false,
+        outcomes: [],
         pending: '0',
         dueSoon: null,
-        extraPurchaseId: purchaseId,
-        extraTargets: [{ purchaseId, description: 'Nevera' }],
-        signature: `324000|2026-04-15|I:${purchaseId}:1:24000:100000|E:${purchaseId}:200000`,
+        extraPurchaseId: null,
+        extraTargets: [],
+        signature: `324000|2026-04-15|I:${purchaseId}:1:24000:100000|I:${purchaseId}:2:0:100000|I:${purchaseId}:3:0:100000`,
       },
     });
   });
@@ -244,7 +284,7 @@ describe('undoLastCardPayment', () => {
     const { cardId } = await setup({ feeKind: 'FIXED_MONTHLY', feeAmount: '18000' });
     await s.cards.payCard(cardId, input({ amount: '142000' }));
     const before = await state();
-    await s.cards.payCard(cardId, input({ paymentId: 'pago-2', amount: '300000', mode: 'SHORTEN' }));
+    await s.cards.payCard(cardId, input({ paymentId: 'pago-2', amount: '300000' }));
     expect(await s.cards.undoLastCardPayment(cardId)).toEqual({ ok: true });
     expect(await state()).toEqual(before);
     expect((await new IdbCardPaymentRepository(db).findByCard(cardId)).map((p) => p.id)).toEqual(['pago-1']);
@@ -257,6 +297,17 @@ describe('undoLastCardPayment', () => {
     expect(await s.cards.undoLastCardPayment(cardId)).toEqual({ ok: true });
     expect(await state()).toEqual(before);
     expect(await db.count('cardPayments')).toBe(0);
+  });
+
+  it('un pago con adelanto: al deshacerlo, los atajos quedan como estaban y no queda ningún movimiento', async () => {
+    const { cardId } = await setup();
+    const shortcuts = () => s.cards.paymentShortcuts(cardId, '2026-04-15');
+    const before = { shortcuts: await shortcuts(), state: await state() };
+    expect(await s.cards.payCard(cardId, input({ amount: '324000' }))).toEqual({ ok: true });
+    expect(await shortcuts()).toEqual({ ok: true, thisMonth: '0', max: '900000' });
+    expect(await s.cards.undoLastCardPayment(cardId)).toEqual({ ok: true });
+    expect({ shortcuts: await shortcuts(), state: await state() }).toEqual(before);
+    expect(await movements()).toEqual([]);
   });
 
   it('un segundo toque no deshace otro pago', async () => {
@@ -285,7 +336,7 @@ describe('pagos y deshacer del sistema anterior', () => {
     const { cardId, purchaseId } = await setup({ feeKind: 'FIXED_MONTHLY', feeAmount: '18000' });
     expect(await s.cards.payInstallment(purchaseId, { fromAccountId: accountId, paidOn: '2026-04-15' })).toEqual({ ok: true });
     expect(await s.cards.payFee(cardId, '2026-03', { fromAccountId: accountId, paidOn: '2026-04-15' })).toEqual({ ok: true });
-    expect(await s.cards.payCard(cardId, input({ amount: '1000', mode: 'SHORTEN' }))).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, input({ amount: '1000' }))).toEqual({ ok: true });
     const rows = (await db.getAll('transactions')).length;
     const fail = { ok: false, error: LEGACY };
     expect(await s.cards.undoLastPayment(purchaseId)).toEqual(fail);
@@ -410,7 +461,7 @@ describe('quitar datos de ejemplo no deja un historial de pagos a medias', () =>
     const { cardId } = await setup();
     await db.put('accounts', { id: `${SAMPLE_PREFIX}banco`, name: 'Banco de ejemplo', type: 'BANK', initialBalance: '5000000', currency: 'COP' });
     expect(await s.cards.payCard(cardId, input({ amount: '124000', fromAccountId: `${SAMPLE_PREFIX}banco` }))).toEqual({ ok: true });
-    expect(await s.cards.payCard(cardId, input({ paymentId: 'pago-2', amount: '200000', mode: 'SHORTEN' }))).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, input({ paymentId: 'pago-2', amount: '200000' }))).toEqual({ ok: true });
     const before = { payments: await db.count('cardPayments'), rows: await db.count('transactions'), accounts: await db.count('accounts') };
 
     expect(await s.data.removeSample()).toEqual({
@@ -427,7 +478,7 @@ describe('pagos del sistema anterior que se cruzan con un pago único', () => {
     const { cardId, purchaseId } = await setup({ feeKind: 'FIXED_MONTHLY', feeAmount: '18000' });
     expect(await s.cards.payInstallment(purchaseId, { fromAccountId: accountId, paidOn: '2026-04-15' })).toEqual({ ok: true });
     expect(await s.cards.payFee(cardId, '2026-03', { fromAccountId: accountId, paidOn: '2026-04-15' })).toEqual({ ok: true });
-    expect(await s.cards.payCard(cardId, input({ amount: '1000', mode: 'SHORTEN' }))).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, input({ amount: '1000' }))).toEqual({ ok: true });
     // La revisión previa no ve el pago único (como si se hubiera guardado justo después de leer).
     vi.spyOn(IdbCardPaymentRepository.prototype, 'countByCard').mockResolvedValue(0);
     const rows = await db.count('transactions');
