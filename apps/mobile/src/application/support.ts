@@ -46,11 +46,12 @@ export const notFound = (what: string) => new AppError(`No encontramos ${what}.`
 
 const INTEGER = /^-?\d+$/;
 
-export function parseMoney(raw: string): Money {
+/** `subject` es lo que nombra el mensaje de error: «El monto», «La comisión»… */
+export function parseMoney(raw: string, subject = 'El monto'): Money {
   const text = String(raw).trim();
-  if (!INTEGER.test(text)) throw new InvalidMoneyError(`El monto debe ser un número entero: ${text}`);
+  if (!INTEGER.test(text)) throw new InvalidMoneyError(`${subject} debe ser un número entero: ${text}`);
   const value = BigInt(text);
-  if (!isInt64(value)) throw new InvalidMoneyError('El monto es demasiado grande.');
+  if (!isInt64(value)) throw new InvalidMoneyError(`${subject} es demasiado grande.`);
   return Money.of(value, CURRENCY);
 }
 

@@ -53,13 +53,45 @@ describe('compras con comisión', () => {
     expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
     expect((await stored()).commission).toBe('5000');
     const proj = await s.summary.projection('2026-12-31');
-    expect(proj.commitments.find((c) => c.description === 'Avance a cuenta (comisión)')).toMatchObject({ date: '2026-12-18', amount: { amount: '5000' } });
+    const lines = (text: string) => proj.commitments.filter((c) => c.description === text);
+    // La comisión sale exactamente una vez, en su propia línea: la cuota 1 sigue valiendo solo su capital.
+    expect(proj.commitments.filter((c) => c.description.includes('comisión'))).toHaveLength(1);
+    expect(lines('Avance a cuenta (comisión)')).toMatchObject([{ date: '2026-12-18', amount: { amount: '5000' } }]);
+    expect(lines('Avance a cuenta (cuota 1/8)')).toMatchObject([{ date: '2026-12-18', amount: { amount: '125000' } }]);
+    expect(proj.commitments).toHaveLength(2);
   });
 
   it('comisión mayor que el monto: error en palabras simples y nada guardado', async () => {
     const result = await s.cards.addPurchase(advance({ amount: '100000', commission: '100001' }));
     expect(result).toEqual({ ok: false, error: 'La comisión no puede ser mayor que el monto de la compra' });
     expect(await db.getAll('cardPurchases')).toHaveLength(0);
+  });
+
+  it.each([
+    ['negativa', '-1', 'La comisión no puede ser negativa'],
+    ['no numérica', 'abc', 'La comisión debe ser un número entero: abc'],
+    ['vacía', '', 'La comisión debe ser un número entero: '],
+    ['fuera de 64 bits', '9223372036854775808', 'La comisión es demasiado grande.'],
+  ])('comisión %s: el mensaje habla de la comisión y no se guarda nada', async (_, commission, error) => {
+    expect(await s.cards.addPurchase(advance({ commission }))).toEqual({ ok: false, error });
+    expect(await db.getAll('cardPurchases')).toHaveLength(0);
+  });
+
+  it('un monto no numérico sigue hablando del monto', async () => {
+    expect(await s.cards.addPurchase(advance({ amount: 'abc' }))).toEqual({ ok: false, error: 'El monto debe ser un número entero: abc' });
+  });
+
+  it('comisión igual al monto: se permite', async () => {
+    expect(await s.cards.addPurchase(advance({ commission: '1000000' }))).toEqual({ ok: true });
+    expect((await stored()).commission).toBe('1000000');
+  });
+
+  it('el tope de 64 bits cuenta el total más la comisión', async () => {
+    // 2^62 + 2^62 se pasa por 1 del máximo (2^63 − 1).
+    const huge = advance({ amount: '4611686018427387904', installments: 1 });
+    expect(await s.cards.addPurchase({ ...huge, commission: '4611686018427387904' })).toEqual({ ok: false, error: 'El monto es demasiado grande.' });
+    expect(await db.getAll('cardPurchases')).toHaveLength(0);
+    expect(await s.cards.addPurchase({ ...huge, commission: '4611686018427387903' })).toEqual({ ok: true });
   });
 
   it('sin comisión, la compra se guarda y se edita igual que siempre', async () => {
@@ -118,6 +150,23 @@ describe('editar una compra con comisión', () => {
     const id = await seeded();
     expect(await s.cards.updatePurchase(id, advance({ commission: '7000' }))).toEqual({ ok: true });
     expect((await stored()).commission).toBe('7000');
+  });
+
+  it('sin pagos, bajar el monto por debajo de la comisión conservada se rechaza y no escribe nada', async () => {
+    const id = await seeded();
+    const before = await db.getAll('cardPurchases');
+    expect(await s.cards.updatePurchase(id, advance({ commission: undefined, amount: '4000', description: 'No debe guardarse' }))).toEqual({
+      ok: false,
+      error: 'La comisión no puede ser mayor que el monto de la compra',
+    });
+    expect(await db.getAll('cardPurchases')).toEqual(before);
+  });
+
+  it('con pagos, una comisión no numérica también da el mensaje de la comisión', async () => {
+    const id = await seeded();
+    await seedPayment(id);
+    expect(await s.cards.updatePurchase(id, advance({ commission: 'abc' }))).toEqual({ ok: false, error: 'La comisión debe ser un número entero: abc' });
+    expect((await stored()).commission).toBe('5000');
   });
 
   it('con pagos, cambiar solo la descripción se permite y conserva la comisión (sin enviarla)', async () => {

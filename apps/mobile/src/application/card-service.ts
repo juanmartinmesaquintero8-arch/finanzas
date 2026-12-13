@@ -103,6 +103,8 @@ function parseCardDate(raw: string): Date {
   return date;
 }
 
+const parseCommission = (raw: string): Money => parseMoney(raw, 'La comisión');
+
 /** Arma la compra validando textos, fechas y que todas sus cifras quepan en lo que se guarda. */
 function buildPurchase(id: string, input: PurchaseInput, card: CardTerms, existing?: AgreedTerms): CardPurchase {
   assertTextLength('description', input.description);
@@ -117,7 +119,7 @@ function buildPurchase(id: string, input: PurchaseInput, card: CardTerms, existi
     description: input.description,
     category: input.category,
     amount: parseMoney(input.amount),
-    commission: input.commission === undefined ? undefined : parseMoney(input.commission),
+    commission: input.commission === undefined ? undefined : parseCommission(input.commission),
     installments: input.installments,
     purchaseDate,
     firstDueDate,
@@ -874,7 +876,7 @@ export class CardService {
     const unchanged =
       input.cardId === existing.cardId &&
       sameAmount &&
-      (input.commission === undefined || parseMoney(input.commission).amount === existing.commission.amount) &&
+      (input.commission === undefined || parseCommission(input.commission).amount === existing.commission.amount) &&
       input.installments === existing.installments &&
       sameDates &&
       (input.paidInstallments === undefined || input.paidInstallments === existing.paidInstallments) &&
