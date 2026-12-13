@@ -7,6 +7,7 @@ import { CreditCard, CreditCardProps } from './credit-card';
 import { allocatePayment, paymentPreview } from './payment-allocation';
 import { computeSchedule } from './purchase-schedule';
 import { avance, nu } from './nu.fixtures';
+import { firstDueDateFor } from './installments';
 import { fixedRandom, nextPaymentDay, randomCardScenario, randomPaymentAmount } from './card-scenarios.fixtures';
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
@@ -264,8 +265,12 @@ describe('propiedades del reparto (simulación con generador fijo)', () => {
   it('suma exacta, nunca EXTRA, el plan no cambia, capital pagado ≤ D, comisión pagada ≤ comisión y todo cuadra con el estado', () => {
     const rand = fixedRandom(135792468n);
     let steps = 0;
+    let lateFirstWithoutCut = 0;
+    let inheritedPaid = 0;
     for (let scenario = 0; scenario < 120; scenario++) {
       const { card: c, purchases } = randomCardScenario(rand);
+      if (c.cutDay === undefined && purchases.some((p) => p.firstDueDate.getTime() > firstDueDateFor(p.purchaseDate, c.dueDay, undefined).getTime())) lateFirstWithoutCut++;
+      if (purchases.some((p) => p.paidInstallments > 0)) inheritedPaid++;
       const cutDay = c.cutDay;
       const payments: CardPayment[] = [];
       let day = d('2026-02-01');
@@ -313,5 +318,7 @@ describe('propiedades del reparto (simulación con generador fijo)', () => {
       }
     }
     expect(steps).toBeGreaterThan(300);
+    expect(lateFirstWithoutCut).toBeGreaterThan(0);
+    expect(inheritedPaid).toBeGreaterThan(0);
   });
 });
