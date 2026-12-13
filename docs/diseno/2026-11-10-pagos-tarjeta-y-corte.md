@@ -1,5 +1,9 @@
 # Diseño y plan: pago único por tarjeta y día de corte
 
+> **Nota (2026-12-11):** lo que este diseño dice sobre preguntar qué hacer con la plata de más (terminar antes o bajar la
+> cuota) fue reemplazado por [la tarjeta como Nu](2026-12-11-tarjeta-como-nu.md): ahora la app no pregunta y la plata de más
+> es un adelanto del próximo pago. Lo de abajo queda como estaba cuando se decidió.
+
 ## 1. Intención
 
 El dueño pidió, el 2026-11-10:
@@ -12,7 +16,7 @@ Hoy la app solo registra cuotas completas, una por una, y calcula la primera cuo
 ## 2. Decisiones del dueño (2026-11-10)
 
 - **Un pago por tarjeta**, como el del extracto: la app reparte el valor.
-- Si paga **de más**, la app pregunta cada vez qué hacer con la plata de más:
+- Si paga **de más**, la app pregunta cada vez qué hacer con la plata de más *(reemplazado el 2026-12-11: ya no pregunta, ver nota de arriba)*:
   - **terminar antes**: menos cuotas, misma cuota;
   - **bajar la cuota**: mismas cuotas, más baratas.
 
@@ -23,7 +27,7 @@ Hoy la app solo registra cuotas completas, una por una, y calcula la primera cuo
 
 | Tema | Decisión | Por qué |
 |---|---|---|
-| Destino de la plata de más | La compra con mayor tasa, luego la más antigua. Se puede cambiar antes de confirmar | Ahorra más intereses |
+| Destino de la plata de más *(reemplazado el 2026-12-11)* | La compra con mayor tasa, luego la más antigua. Se puede cambiar antes de confirmar | Ahorra más intereses |
 | Botones por compra | "Pagar cuota" y "Liquidar" se reemplazan por **Pagar tarjeta**, con atajos "Lo de este mes" y "Todo" | Un solo camino, como el banco |
 | Pagos hechos con el sistema anterior | Se pueden deshacer hasta el primer pago nuevo en esa tarjeta | Mezclar los dos sistemas al deshacer es riesgoso |
 | Tarjetas sin día de corte | Siguen como hoy, con el aviso "Agrega el día de corte" | No cambia nada sin que el dueño lo decida |
@@ -52,14 +56,14 @@ Hoy la app solo registra cuotas completas, una por una, y calcula la primera cuo
 - Método colombiano: capital fijo por cuota, e interés de la cuota `k` = saldo de capital aún debido al corte que la generó × tasa, redondeado a la mitad hacia arriba. Pagando a tiempo, el resultado es idéntico al plan actual.
 - Un pago parcial de una cuota cubre primero el interés y luego el capital. Lo que falta queda vencido y genera interés en la siguiente cuota.
 - La fecha de un pago no puede ser futura ni anterior al último pago de esa tarjeta.
-- Plata de más, con `B` = capital restante:
+- Plata de más *(reemplazado el 2026-12-11 por el adelanto del próximo pago)*, con `B` = capital restante:
   - **terminar antes**: se mantiene la cuota de capital `q` y quedan `ceil(B / q)` cuotas;
   - **bajar la cuota**: con `n` cuotas restantes, `q' = B ÷ n`, `r' = B mod n`, y las primeras `r'` cuotas llevan `q' + 1`. La cuota de capital nunca sube.
 
 ### 5.3 Reparto de un pago
 1. Lo vencido, de lo más antiguo a lo más nuevo. En la misma fecha: manejo, luego interés, luego capital.
 2. Lo que vence hasta la próxima fecha de pago, en el mismo orden.
-3. La plata de más, a la compra elegida (por defecto la de mayor tasa). Si la cierra, el resto pasa a la siguiente.
+3. La plata de más, a la compra elegida (por defecto la de mayor tasa). Si la cierra, el resto pasa a la siguiente. *(Reemplazado el 2026-12-11: ahora es un adelanto de las próximas cuotas, sin elegir compra.)*
 
 Antes de confirmar se muestra el desglose.
 

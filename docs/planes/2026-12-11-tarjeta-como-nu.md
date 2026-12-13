@@ -868,7 +868,7 @@ Revisé el diseño contra el código. Todo se puede construir, pero hay siete pu
 
 1. **"Pago mínimo = suma exacta de las cuatro líneas" (§6.2) no cuadra con la línea "Adelanto aplicado" (§6.3).** Con adelanto hay una quinta línea, que resta. El plan fija esta regla:
    - **Cuotas del mes** = capital vencido y del periodo que falta + lo adelantado de esas cuotas.
-   - **Adelanto aplicado** = capital de las cuotas del periodo (las que no han vencido) pagado en o antes de su corte. Lo de meses ya pasados no se vuelve a mostrar.
+   - **Adelanto aplicado** = capital de las cuotas del periodo (las que no han vencido) que se pagó cuando esa cuota aún no estaba facturada el día del pago. Lo de meses ya pasados no se vuelve a mostrar.
    - Así, Cuotas + Intereses + Cuota de manejo + Comisiones − Adelanto = Pago mínimo exacto, que es lo mismo que suman las cuotas pendientes del mes (`cardDue`, el atajo de hoy).
 2. **La confirmación de compra hoy muestra cada cuota con su interés** y dice "La cuota baja cada mes porque…". Eso contradice "cuota solo capital", y el caso 8 × $125.000 no se vería. El plan cambia ese texto a solo capital, con los intereses estimados en una frase aparte (tarea 2.4). Esto cambia el texto que espera el e2e actual ("La primera: $124.000…"). Confirmar con el dueño.
 3. **No existe una "pantalla de ayuda".** La advertencia de que el interés puede diferir de Nu va como una línea de ayuda debajo del resumen de la tarjeta.

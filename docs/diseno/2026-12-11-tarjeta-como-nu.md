@@ -89,8 +89,9 @@ Cuotas del mes          $…          capital vencido + capital del periodo
 Intereses               $…          interés vencido + del periodo
 Cuota de manejo         $…          manejo vencido + del periodo
 Comisiones              $…          comisiones vencidas + del periodo
+Adelanto aplicado      −$…          capital de esas cuotas que ya se pagó por adelantado (resta)
 ──────────────────────────────
-Pago mínimo             $…          suma exacta de las cuatro líneas
+Pago mínimo             $…          suma exacta de las cinco líneas (la quinta resta)
 Pago total              $…          lo más que se puede pagar hoy (maxPayment, que incluye comisiones pendientes)
 ```
 
@@ -113,6 +114,10 @@ Pago total              $…          lo más que se puede pagar hoy (maxPayment
     adelantadas quedan pagadas en todo o en parte, así que el **pago mínimo de ese mes baja** en lo adelantado.
   - Como baja el capital debido, el interés de los cortes siguientes baja solo (el cálculo actual ya lo hace).
   - No se adelantan cuotas de manejo ni intereses futuros: aún no existen.
+  - **Interés ya fijado (decisión de implementación, el dueño puede cambiarla).** Si una cuota ya pasó su corte pero
+    todavía no está facturada, su interés ya está fijado. La plata de más paga primero ese interés y luego el capital
+    de esa cuota. Solo ocurre cuando esa cuota vence después de la próxima fecha de pago, que en la práctica son las
+    tarjetas sin día de corte. "Pago total" incluye ese interés.
   - El resumen muestra "Adelanto aplicado −$…" en el mes en que se descuenta, y el desglose del pago dice en una
     línea "$… quedan como adelanto del pago del 18 ene".
 - Pagar más que el pago total sigue sin permitirse (la app no maneja saldo a favor).
@@ -126,7 +131,8 @@ Pago total              $…          lo más que se puede pagar hoy (maxPayment
 - Se debe completa en la **primera fecha de pago** de la compra (junto con la cuota 1), como en Nu. No genera interés.
 - Reparto de un pago: lo vencido de lo más antiguo a lo más nuevo, y en la misma fecha **manejo, comisión,
   interés, capital**; luego lo del periodo en el mismo orden; luego las comisiones aún no cobradas (ver abajo);
-  luego la plata de más como adelanto de las próximas cuotas (§6.3).
+  luego la plata de más como adelanto de las próximas cuotas (§6.3): de cada cuota, primero su interés ya fijado y
+  luego su capital (decisión de implementación, el dueño puede cambiarla).
 - Movimiento al pagarla: un gasto en la categoría "Intereses y manejo" con la descripción
   `<compra> (comisión)`. Deshacer el pago lo quita, como a los demás.
 - Entra en los compromisos del Saldo Real Disponible en su fecha, como una cuota.

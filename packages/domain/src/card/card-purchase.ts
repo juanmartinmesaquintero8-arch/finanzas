@@ -17,7 +17,7 @@ export interface CardPurchaseProps {
   /** Tasa mensual en ppm copiada al crear la compra (0 = sin interés). */
   monthlyRatePpm: number;
   paidInstallments: number;
-  /** Comisión cobrada en la compra (adelanto); de 0 hasta el monto. Por defecto 0. */
+  /** Comisión cobrada en la compra (avance); de 0 hasta el monto. Por defecto 0. */
   commission?: Money;
   closedOn?: Date;
   /** Día de pago de la tarjeta al crear la compra (1-31); mantiene el 29-31 aunque la primera fecha caiga en fin de mes corto. */
