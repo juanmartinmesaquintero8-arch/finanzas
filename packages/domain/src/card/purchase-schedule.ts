@@ -160,6 +160,7 @@ export function computeSchedule(
 
   for (const payment of own) {
     const paidOn = time(payment.paidOn);
+    const until = nextPaymentDate(payment.paidOn, payDay).getTime();
     freezeThrough(paidOn);
     let extra = 0n;
     for (const a of payment.allocations) {
@@ -172,7 +173,7 @@ export function computeSchedule(
       assertDomain(a.number > inherited && row !== undefined && row.exists, 'La cuota indicada no es válida');
       row.capitalPaid += a.capital.amount;
       row.interestPaid += a.interest.amount;
-      if (!isBilled({ cutDate: cuts[a.number - 1], dueDate: plan[a.number - 1].dueDate }, paidOn, nextPaymentDate(payment.paidOn, payDay).getTime())) {
+      if (!isBilled({ cutDate: cuts[a.number - 1], dueDate: plan[a.number - 1].dueDate }, paidOn, until)) {
         row.capitalAdvanced += a.capital.amount;
       }
       row.touched = true;

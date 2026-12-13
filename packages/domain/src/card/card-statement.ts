@@ -3,7 +3,7 @@ import { addDaysUTC, startOfDayUTC } from '../shared/date';
 import { cutBefore, isBilled, nextPaymentDate } from './billing-cycle';
 import { CardPayment } from './card-payment';
 import { CardPurchase } from './card-purchase';
-import { beyondDue, cardDue, DueItem, purchaseBalances } from './card-due';
+import { beyondDue, CardSnapshot, cardSnapshot, DueItem } from './card-due';
 import { CreditCard } from './credit-card';
 
 /** Resumen de la tarjeta para la próxima fecha de pago, como el extracto del banco. */
@@ -25,13 +25,22 @@ export interface CardStatement {
   totalPayment: Money;
 }
 
-/** Resumen de la tarjeta al día `on` (día calendario de Colombia como fecha UTC a medianoche). */
-export function cardStatement(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], on: Date, currency = 'COP'): CardStatement {
+/**
+ * Resumen de la tarjeta al día `on` (día calendario de Colombia como fecha UTC a medianoche).
+ * `snapshot`: el `cardSnapshot` de estos mismos datos, si ya se tiene.
+ */
+export function cardStatement(
+  card: CreditCard,
+  purchases: readonly CardPurchase[],
+  payments: readonly CardPayment[],
+  on: Date,
+  currency = 'COP',
+  snapshot: CardSnapshot = cardSnapshot(card, purchases, payments, on),
+): CardStatement {
   const today = startOfDayUTC(on).getTime();
   const dueDate = nextPaymentDate(on, card.dueDay);
   const until = dueDate.getTime();
-  const due = cardDue(card, purchases, payments, on);
-  const balances = purchaseBalances(card, purchases, payments, on);
+  const { due, balances } = snapshot;
   const cur = due[0]?.amount.currency ?? balances[0]?.purchase.amount.currency ?? currency;
   const sumOf = (kind: DueItem['kind']) => Money.sum(due.filter((i) => i.kind === kind).map((i) => i.amount), cur);
 

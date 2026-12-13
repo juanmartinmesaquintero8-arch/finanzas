@@ -9,9 +9,8 @@ import {
   buildInstallmentPlan,
   billingMonthOf,
   cardDebtWithPayments,
-  cardDue,
+  cardSnapshot,
   commissionOwed,
-  purchaseBalances,
   purchaseSchedule,
   type Allocation,
   type DueItem,
@@ -333,7 +332,8 @@ export class CardService {
     const ownPayments = payments.filter((p) => p.cardId === card.id).sort((a, b) => a.seq - b.seq);
     const views = own.map((p) => toPurchaseView(p, card, ownPayments, today)).sort(byPendingFirst);
     const last = ownPayments[ownPayments.length - 1];
-    const overdue = cardDue(card, own, ownPayments, today).filter((i) => i.overdue);
+    const snapshot = cardSnapshot(card, own, ownPayments, today);
+    const overdue = snapshot.due.filter((i) => i.overdue);
     return {
       id: card.id,
       name: card.name,
@@ -353,7 +353,7 @@ export class CardService {
       lastPaidFeeMonth,
       overdue: Money.sum(overdue.map((i) => i.amount), CURRENCY).amount.toString(),
       lastCardPayment: last ? { id: last.id, total: last.total.amount.toString(), paidOn: isoDay(last.paidOn) } : null,
-      payable: maxPayment(card, own, ownPayments, today, CURRENCY).isPositive(),
+      payable: maxPayment(card, own, ownPayments, today, CURRENCY, snapshot).isPositive(),
     };
   }
 
@@ -669,14 +669,14 @@ export class CardService {
     try {
       const card = await this.requireCard(cardId);
       const [purchases, payments] = await this.cardState(card.id);
-      const { amount, paidOn, preview } = this.planPayment(card, purchases, payments, input);
+      const { amount, paidOn, preview, snapshot } = this.planPayment(card, purchases, payments, input);
       const names = new Map(purchases.map((p) => [p.id, p.description]));
-      const due = cardDue(card, purchases, payments, paidOn);
+      const { due, balances } = snapshot;
       const overdue = due.filter((i) => i.overdue).reduce((sum, i) => sum + i.amount.amount, 0n);
-      const owed = owedByPurchase(due, purchaseBalances(card, purchases, payments, paidOn));
+      const owed = owedByPurchase(due, balances);
       const view: CardPaymentPreview = {
         total: amount.amount.toString(),
-        max: maxPayment(card, purchases, payments, paidOn, CURRENCY).amount.toString(),
+        max: maxPayment(card, purchases, payments, paidOn, CURRENCY, snapshot).amount.toString(),
         fees: preview.fees.map((f) => ({ month: f.month, amount: f.amount.amount.toString() })),
         purchases: preview.purchases.map((p) => ({
           purchaseId: p.purchaseId,
@@ -755,8 +755,9 @@ export class CardService {
       const [purchases, payments] = await this.cardState(card.id);
       const paidOn = parseCardDate(paidOnText);
       validatePaymentDate(paidOn, payments, parseDay(todayISO(this.ctx.now())));
-      const thisMonth = cardDue(card, purchases, payments, paidOn).reduce((sum, i) => sum + i.amount.amount, 0n);
-      return { ok: true, thisMonth: thisMonth.toString(), max: maxPayment(card, purchases, payments, paidOn, CURRENCY).amount.toString() };
+      const snapshot = cardSnapshot(card, purchases, payments, paidOn);
+      const thisMonth = snapshot.due.reduce((sum, i) => sum + i.amount.amount, 0n);
+      return { ok: true, thisMonth: thisMonth.toString(), max: maxPayment(card, purchases, payments, paidOn, CURRENCY, snapshot).amount.toString() };
     } catch (e) {
       return { ok: false, error: toMessage(e) };
     }
@@ -783,8 +784,9 @@ export class CardService {
     const amount = parseMoney(input.amount);
     const paidOn = parseCardDate(input.paidOn);
     validatePaymentDate(paidOn, payments, parseDay(todayISO(this.ctx.now())));
-    const preview = paymentPreview(card, purchases, payments, paidOn, amount);
-    return { amount, paidOn, preview };
+    const snapshot = cardSnapshot(card, purchases, payments, paidOn);
+    const preview = paymentPreview(card, purchases, payments, paidOn, amount, snapshot);
+    return { amount, paidOn, preview, snapshot };
   }
 
   /**
