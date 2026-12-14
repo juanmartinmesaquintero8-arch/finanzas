@@ -53,7 +53,7 @@ describe('Programados: Tarjetas', () => {
     await userEvent.click(screen.getByRole('radio', { name: '12' }));
     expect(screen.getByLabelText('Primera cuota')).toHaveValue('2026-04-15');
     await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
-    expect(screen.getByText('Vas a pagar 12 cuotas. La primera: $124.000 el 15 abr. La última: $102.000 el 15 mar 2027. Intereses en total: $156.000. Total a pagar: $1.356.000.')).toBeInTheDocument();
+    expect(screen.getByText('Vas a pagar 12 cuotas de $100.000: la primera el 15 abr y la última el 15 mar 2027. Intereses estimados: $156.000, se cobran aparte cada mes. Total a pagar: $1.356.000.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Sí, guardar la compra' }));
 
     expect(await screen.findByText('Debes en total $1.200.000')).toBeInTheDocument();
@@ -94,6 +94,94 @@ describe('Programados: Tarjetas', () => {
     search = '';
     await renderWithServices(<ScheduledPage />, services);
     expect(await screen.findByRole('button', { name: '+ Nuevo gasto programado' })).toBeInTheDocument();
+  });
+});
+
+describe('avances con comisión, de la pantalla a lo guardado', () => {
+  const press = (name: string) => userEvent.click(screen.getByRole('button', { name }));
+  const purchase = async () => (await services.cards.list())[0]!.purchases[0]!;
+  async function change(label: string, text: string) {
+    await userEvent.clear(screen.getByLabelText(label));
+    await userEvent.type(screen.getByLabelText(label), text);
+  }
+  /** Una compra ya guardada y su formulario de edición abierto. */
+  async function editing(over = {}) {
+    const card = await createCard({ rateBasis: undefined, rateText: undefined });
+    expect(await services.cards.addPurchase({ cardId: card.id, description: 'Avance', amount: '1000000', installments: 8, purchaseDate: '2026-03-02', firstDueDate: '2026-04-15', commission: '5000', ...over })).toEqual({ ok: true });
+    await renderWithServices(<ScheduledPage />, services);
+    await openEdit();
+    return purchase();
+  }
+  async function openEdit() {
+    await userEvent.click(await screen.findByRole('button', { name: /^Editar compra/ }));
+    await screen.findByLabelText('Qué compraste');
+  }
+  const listShown = () => screen.findByRole('button', { name: /^Editar compra/ });
+
+  it('registra el avance con lo que dice la confirmación', async () => {
+    await createCard({ rateBasis: undefined, rateText: undefined });
+    await renderWithServices(<ScheduledPage />, services);
+    await userEvent.click(await screen.findByRole('button', { name: 'Agregar compra en Visa' }));
+    await userEvent.type(await screen.findByLabelText('Qué compraste'), 'Avance');
+    await userEvent.type(screen.getByLabelText('Monto'), '1000000');
+    await userEvent.click(screen.getByRole('radio', { name: 'Otro' }));
+    await userEvent.type(screen.getByLabelText('¿Cuántas cuotas?'), '8');
+    await userEvent.click(screen.getByRole('switch', { name: 'Es un avance' }));
+    await press('Continuar');
+    expect(screen.getByText('Vas a pagar 8 cuotas de $125.000: la primera el 15 abr y la última el 15 nov. Comisión: $5.000 con la primera cuota. Total a pagar: $1.005.000.')).toBeInTheDocument();
+    await press('Sí, guardar la compra');
+    await listShown();
+    expect(await purchase()).toMatchObject({ amount: '1000000', installments: 8, commission: '5000', commissionOwed: '5000' });
+  });
+
+  it.each([
+    ['con comisión', {}],
+    ['sin comisión', { commission: undefined }],
+    ['con cuotas ya pagadas', { paidInstallments: 2 }],
+  ])('una compra %s: abrirla y guardarla solo cambia el texto', async (_, over) => {
+    const before = await editing(over);
+    await change('Qué compraste', 'Otro nombre');
+    await press('Guardar cambios');
+    await listShown();
+    expect(await purchase()).toEqual({ ...before, description: 'Otro nombre' });
+  });
+
+  it('desmarcar «Es un avance» quita la comisión y nada más', async () => {
+    const before = await editing();
+    await userEvent.click(screen.getByRole('switch', { name: 'Es un avance' }));
+    await press('Guardar cambios');
+    expect(await screen.findByText('Vas a pagar 8 cuotas de $125.000: la primera el 15 abr y la última el 15 nov. Total a pagar: $1.000.000.')).toBeInTheDocument();
+    await press('Sí, guardar la compra');
+    await listShown();
+    expect(await purchase()).toEqual({ ...before, commission: '0', commissionOwed: '0' });
+  });
+
+  it('bajar el monto por debajo de la comisión no guarda; al corregirla, sí', async () => {
+    const before = await editing();
+    await change('Monto', '4000');
+    await press('Guardar cambios');
+    expect(screen.getByLabelText('Comisión del avance')).toHaveAccessibleDescription('La comisión no puede ser mayor que el monto.');
+    expect(await purchase()).toEqual(before);
+    await change('Comisión del avance', '4000');
+    await press('Guardar cambios');
+    await userEvent.click(await screen.findByRole('button', { name: 'Sí, guardar la compra' }));
+    await listShown();
+    expect(await purchase()).toMatchObject({ amount: '4000', commission: '4000' });
+  });
+
+  it('con un pago de tarjeta: explica qué no cambia, y el texto sí se guarda', async () => {
+    const card = await createCard({ rateBasis: undefined, rateText: undefined });
+    await services.cards.addPurchase({ cardId: card.id, description: 'Avance', amount: '1000000', installments: 8, purchaseDate: '2026-03-02', firstDueDate: '2026-04-15', commission: '5000' });
+    expect(await services.cards.payCard(card.id, { amount: '1000', paidOn: '2026-03-10', fromAccountId: accountId, paymentId: 'pg1' })).toEqual({ ok: true });
+    const before = await purchase();
+    await renderWithServices(<ScheduledPage />, services);
+    await openEdit();
+    expect(screen.getByText(/la comisión de \$5\.000 quedan como están\.$/)).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).toBeNull();
+    await change('Qué compraste', 'Otro nombre');
+    await press('Guardar cambios');
+    await listShown();
+    expect(await purchase()).toEqual({ ...before, description: 'Otro nombre' });
   });
 });
 

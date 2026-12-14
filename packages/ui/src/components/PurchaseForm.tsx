@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
-import { feeImpactText, installmentsOf, purchaseSummary, validatePurchaseForm, type CardsApi } from '../lib/cards';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { feeImpactText, installmentsOf, purchaseSummary, validatePurchaseForm, type CardsApi, type PurchaseFormValues } from '../lib/cards';
 import { formatDueDate, formatGroupedDigits, formatMoneyCompact } from '../lib/format';
-import type { CardView, PurchaseInput, PurchasePreview, PurchaseView } from '../lib/types';
+import type { CardView, PurchaseInput, PurchaseView } from '../lib/types';
 import { useSubmit } from '../lib/use-submit';
 import type { FieldErrors } from '../lib/validation';
 import { ChipGroup } from './ChipGroup';
@@ -13,6 +13,8 @@ import ui from './ui.module.css';
 
 const INSTALLMENT_OPTIONS = ['1', '3', '6', '12', '24', '36', 'Otro'].map((v) => ({ value: v, label: v }));
 const PREVIEW_ROWS = 3;
+/** Lo que suele cobrar el banco por un avance; se puede cambiar. */
+const USUAL_COMMISSION = '5000';
 
 interface Props {
   cards: CardView[];
@@ -31,7 +33,7 @@ function initialChoice(purchase?: PurchaseView): string {
 }
 
 export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDone, onCancel }: Props) {
-  const locked = !!purchase && (purchase.paidInstallments > 0 || !!purchase.closedOn);
+  const savedCommission = purchase && BigInt(purchase.commission) > 0n ? purchase.commission : null;
   const [cardId, setCardId] = useState(purchase?.cardId ?? initialCardId ?? (cards.length === 1 ? cards[0]!.id : ''));
   const [description, setDescription] = useState(purchase?.description ?? '');
   const [amountText, setAmountText] = useState(purchase ? formatGroupedDigits(purchase.amount) : '');
@@ -42,9 +44,11 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
   const [category, setCategory] = useState(purchase?.category ?? '');
   const [paidText, setPaidText] = useState('');
   const [interestOverride, setInterestOverride] = useState<boolean | null>(purchase ? purchase.monthlyRatePpm === 0 : null);
+  const [isAdvance, setIsAdvance] = useState(savedCommission !== null);
+  const [commissionText, setCommissionText] = useState(formatGroupedDigits(savedCommission ?? USUAL_COMMISSION));
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState<{ input: PurchaseInput; preview: PurchasePreview; warning: string | null } | null>(null);
+  const [confirming, setConfirming] = useState<{ input: PurchaseInput; warning: string | null } | null>(null);
   const [checking, setChecking] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const { pending, error, submit } = useSubmit(onDone);
@@ -53,6 +57,20 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
   const firstDueDate = editedFirstDue ?? (card ? api.suggestFirstDueDate(card, purchaseDate) : null) ?? '';
   const installments = installmentsOf(choice, otherText);
   const withoutInterest = !!card?.chargesInterest && (interestOverride ?? installments === 1);
+  const values: PurchaseFormValues = {
+    cardId, description, amountText, installmentsChoice: choice, otherInstallmentsText: otherText, purchaseDate, firstDueDate, category, paidText, withoutInterest, isAdvance, commissionText,
+  };
+
+  // Cada revisión lleva un turno: si cambia un dato antes de que termine, se descarta.
+  const latest = useRef(0);
+  const draft = JSON.stringify(values);
+  useEffect(() => {
+    latest.current++;
+    setChecking(false);
+  }, [draft]);
+
+  // Se calcula de la tarjeta de ahora, como al guardar: lo que se confirma y lo que se guarda son lo mismo.
+  const previewed = useMemo(() => (confirming && card ? api.previewPurchase(card, confirming.input, purchase) : null), [api, card, confirming, purchase]);
 
   function save(input: PurchaseInput) {
     void submit(() => (purchase ? api.updatePurchase(purchase.id, input) : api.addPurchase(input)));
@@ -76,6 +94,7 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
       category: category.trim(),
       paidInstallments: purchase.paidInstallments,
       withoutInterest: purchase.monthlyRatePpm === 0,
+      commission: purchase.commission,
     });
   }
 
@@ -87,6 +106,7 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
       input.purchaseDate !== p.purchaseDate ||
       input.firstDueDate !== p.firstDueDate ||
       (input.paidInstallments ?? 0) !== p.paidInstallments ||
+      input.commission !== p.commission ||
       (!!card?.chargesInterest && !!input.withoutInterest !== (p.monthlyRatePpm === 0))
     );
   }
@@ -94,35 +114,38 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
-    const result = validatePurchaseForm({
-      cardId, description, amountText, installmentsChoice: choice, otherInstallmentsText: otherText, purchaseDate, firstDueDate, category, paidText, withoutInterest,
-    });
+    const result = validatePurchaseForm(values);
     if (!result.ok) {
       setErrors(result.errors);
       return;
     }
     setErrors({});
+    // Al editar, la comisión va siempre: sin enviarla se conservaría la guardada, así que '0' la quita.
+    const input: PurchaseInput = purchase ? { ...result.value, commission: result.value.commission ?? '0' } : result.value;
     // Editar solo textos no toca ninguna cifra: se guarda directo.
-    if (purchase && !changesNumbers(result.value, purchase)) {
-      save(result.value);
+    if (purchase && !changesNumbers(input, purchase)) {
+      save(input);
       return;
     }
-    const previewed = api.previewPurchase(card!, result.value, purchase);
-    if (!previewed.ok) {
-      setFormError(previewed.error);
+    const checked = api.previewPurchase(card!, input, purchase);
+    if (!checked.ok) {
+      setFormError(checked.error);
       return;
     }
     let warning: string | null = null;
     if (purchase) {
+      const ticket = ++latest.current;
       setChecking(true);
-      warning = feeImpactText(await api.purchaseChangeImpact(purchase.id, result.value).finally(() => setChecking(false)));
+      warning = feeImpactText(await api.purchaseChangeImpact(purchase.id, input).finally(() => setChecking(false)));
+      if (ticket !== latest.current) return;
     }
     setShowAll(false);
-    setConfirming({ input: result.value, preview: previewed.preview, warning });
+    setConfirming({ input, warning });
   }
 
-  if (confirming) {
-    const { preview, input, warning } = confirming;
+  if (confirming && previewed?.ok) {
+    const { input, warning } = confirming;
+    const { preview } = previewed;
     const rows = showAll ? preview.installments : preview.installments.slice(0, PREVIEW_ROWS);
     const hasInterest = BigInt(preview.totalInterest) > 0n;
     return (
@@ -135,7 +158,7 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
                 <span>
                   Cuota {i.number} · {formatDueDate(i.dueDate, today)}
                 </span>
-                <span className={styles.figure}>{formatMoneyCompact(i.total)}</span>
+                <span className={styles.figure}>{formatMoneyCompact(i.capital)}</span>
               </li>
             ))}
           </ul>
@@ -145,7 +168,6 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
             {showAll ? 'Ver menos' : `Ver las ${preview.installments.length}`}
           </button>
         )}
-        {hasInterest && preview.remainingCount > 1 && <p className={styles.help}>La cuota baja cada mes porque los intereses se calculan sobre lo que aún debes.</p>}
         {hasInterest && <p className={styles.help}>Es un estimado: tu banco puede calcular un poco distinto.</p>}
         {warning && <p className={styles.warning}>{warning}</p>}
         {error && (
@@ -198,10 +220,12 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
     </>
   );
 
-  if (locked) {
+  if (purchase?.locked) {
     return (
       <form className={`${ui.card} ${form.form} ${styles.tall}`} onSubmit={handleLockedSubmit} noValidate>
-        <p className={styles.help}>Esta compra ya tiene cuotas pagadas: solo puedes cambiar la descripción y la categoría.</p>
+        <p className={styles.help}>
+          Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría. El monto, las cuotas, las fechas y la comisión{savedCommission && ` de ${formatMoneyCompact(savedCommission)}`} quedan como están.
+        </p>
         {textFields}
         {categoryField}
         {buttons}
@@ -259,6 +283,33 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
           <span>Esta compra me la dieron sin intereses</span>
           <input type="checkbox" role="switch" checked={withoutInterest} onChange={(e) => setInterestOverride(e.target.checked)} />
         </label>
+      )}
+      <label className={styles.switch}>
+        <span>Es un avance</span>
+        <input type="checkbox" role="switch" checked={isAdvance} onChange={(e) => setIsAdvance(e.target.checked)} />
+      </label>
+      {isAdvance && (
+        <div className={ui.field}>
+          <label className={ui.label} htmlFor="cp-commission">
+            Comisión del avance
+          </label>
+          <input
+            id="cp-commission"
+            className={ui.input}
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder="$ 0"
+            value={commissionText}
+            aria-invalid={errors.commission ? 'true' : undefined}
+            aria-describedby={errors.commission ? 'cp-commission-error' : undefined}
+            onChange={(e) => setCommissionText(formatGroupedDigits(e.target.value))}
+          />
+          {errors.commission && (
+            <p id="cp-commission-error" className={ui.error}>
+              {errors.commission}
+            </p>
+          )}
+        </div>
       )}
       {buttons}
     </form>

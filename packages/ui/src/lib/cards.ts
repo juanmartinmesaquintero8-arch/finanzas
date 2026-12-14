@@ -11,6 +11,7 @@ import type {
   CardStatementView,
   CardView,
   FeeImpact,
+  InstallmentView,
   PurchaseInput,
   PurchasePreview,
   PurchasePreviewResult,
@@ -121,10 +122,18 @@ export interface PurchaseFormValues {
   category: string;
   paidText: string;
   withoutInterest: boolean;
+  isAdvance: boolean;
+  /** Solo cuenta si es un avance. */
+  commissionText: string;
 }
 
 export function installmentsOf(choice: string, otherText: string): number | null {
   return choice === 'Otro' ? wholeIn(otherText, 1, MAX_INSTALLMENTS) : wholeIn(choice, 1, MAX_INSTALLMENTS);
+}
+
+/** La comisión escrita, en pesos: 0 vale como «sin comisión»; null si el campo está vacío. */
+function commissionOf(text: string): string | null {
+  return /\d/.test(text) ? (parseAmountInput(text) ?? '0') : null;
 }
 
 export function validatePurchaseForm(v: PurchaseFormValues): ValidationResult<PurchaseInput> {
@@ -140,12 +149,16 @@ export function validatePurchaseForm(v: PurchaseFormValues): ValidationResult<Pu
   else if (v.purchaseDate && v.firstDueDate < v.purchaseDate) errors.firstDueDate = 'La primera cuota no puede ser antes de la compra.';
   const paid = v.paidText.trim() === '' ? 0 : wholeIn(v.paidText, 0, MAX_INSTALLMENTS);
   if (paid === null || (installments !== null && paid > installments)) errors.paid = 'Las cuotas ya pagadas no pueden ser más que el total de cuotas.';
+  const commission = v.isAdvance ? commissionOf(v.commissionText) : undefined;
+  if (commission === null) errors.commission = 'Escribe la comisión del avance.';
+  else if (commission && amount && BigInt(commission) > BigInt(amount)) errors.commission = 'La comisión no puede ser mayor que el monto.';
   if (Object.keys(errors).length > 0 || !amount || installments === null) return { ok: false, errors };
   const value: PurchaseInput = { cardId: v.cardId, description: v.description.trim(), amount, installments, purchaseDate: v.purchaseDate, firstDueDate: v.firstDueDate };
   const category = v.category.trim();
   if (category) value.category = category;
   if (paid) value.paidInstallments = paid;
   if (v.withoutInterest) value.withoutInterest = true;
+  if (commission) value.commission = commission;
   return { ok: true, value };
 }
 
@@ -185,21 +198,37 @@ export function statementLines(s: CardStatementView): StatementLine[] {
 }
 
 const money = formatMoneyCompact;
-const at = (i: { total: string; dueDate: string }, today: string) => `${money(i.total)} el ${formatDueDate(i.dueDate, today)}`;
 
-/** El párrafo de la confirmación. Si ya hay cuotas pagadas habla solo de lo que falta. */
+/** Las cuotas de una compra nueva, solo su capital. La división exacta deja los pesos que sobran en la primera; las demás son iguales. */
+function installmentsText({ totalCount: n, installments }: PurchasePreview, on: (i: InstallmentView) => string): string {
+  const first = installments[0]!;
+  const last = installments[n - 1]!;
+  if (n === 1) return `Vas a pagar 1 cuota de ${money(first.capital)} el ${on(first)}.`;
+  if (first.capital === last.capital) return `Vas a pagar ${n} cuotas de ${money(first.capital)}: la primera el ${on(first)} y la última el ${on(last)}.`;
+  const rest = n === 2 ? `la última de ${money(last.capital)} el ${on(last)}` : `${n - 1} de ${money(last.capital)} hasta el ${on(last)}`;
+  return `Vas a pagar ${n} cuotas: la primera de ${money(first.capital)} el ${on(first)} y ${rest}.`;
+}
+
+/**
+ * El párrafo de la confirmación: cada cuota con solo su capital, y la comisión y los intereses aparte, de modo que
+ * lo que se lee suma el total. Si ya hay cuotas pagadas habla solo de lo que falta.
+ */
 export function purchaseSummary(p: PurchasePreview, today: string): string {
   if (p.remainingCount === 0) return `Ya tienes pagadas las ${p.totalCount} cuotas. No queda nada por pagar.`;
-  const first = p.installments[0]!;
-  const last = p.installments[p.installments.length - 1]!;
+  const on = (i: InstallmentView) => formatDueDate(i.dueDate, today);
   if (p.remainingCount < p.totalCount) {
+    const at = (i: InstallmentView) => `${money(i.capital)} el ${on(i)}`;
+    const first = p.installments[0]!;
+    const last = p.installments[p.installments.length - 1]!;
     const totals = `Intereses por pagar: ${money(p.totalInterest)}. Total por pagar: ${money(p.totalToPay)}.`;
-    if (p.remainingCount === 1) return `Te falta 1 de ${p.totalCount} cuotas: ${at(first, today)}. ${totals}`;
-    return `Te faltan ${p.remainingCount} de ${p.totalCount} cuotas. La próxima: ${at(first, today)}. La última: ${at(last, today)}. ${totals}`;
+    if (p.remainingCount === 1) return `Te falta 1 de ${p.totalCount} cuotas: ${at(first)}. ${totals}`;
+    return `Te faltan ${p.remainingCount} de ${p.totalCount} cuotas. La próxima: ${at(first)}. La última: ${at(last)}. ${totals}`;
   }
-  const totals = `Intereses en total: ${money(p.totalInterest)}. Total a pagar: ${money(p.totalToPay)}.`;
-  if (p.totalCount === 1) return `Vas a pagar 1 cuota: ${at(first, today)}. ${totals}`;
-  return `Vas a pagar ${p.totalCount} cuotas. La primera: ${at(first, today)}. La última: ${at(last, today)}. ${totals}`;
+  const single = p.totalCount === 1;
+  const sentences = [installmentsText(p, on)];
+  if (BigInt(p.commission) > 0n) sentences.push(`Comisión: ${money(p.commission)} con ${single ? 'esa' : 'la primera'} cuota.`);
+  if (BigInt(p.totalInterest) > 0n) sentences.push(`Intereses estimados: ${money(p.totalInterest)}, se cobran aparte${single ? '' : ' cada mes'}.`);
+  return [...sentences, `Total a pagar: ${money(p.totalToPay)}.`].join(' ');
 }
 
 /** Identificador de un pago único, creado al abrir el formulario: repetirlo no registra el pago dos veces. */

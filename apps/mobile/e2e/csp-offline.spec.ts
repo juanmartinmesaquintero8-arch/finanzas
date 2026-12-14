@@ -181,7 +181,7 @@ test('tarjetas: crea tarjeta y compra, paga parcial, paga con plata de más y de
   await page.getByLabel('Fecha de la compra').fill('2026-03-02');
   await expect(page.getByLabel('Primera cuota')).toHaveValue('2026-04-15');
   await page.getByRole('button', { name: 'Continuar' }).click();
-  await expect(page.getByText(/^Vas a pagar 12 cuotas\. La primera: \$124\.000 el 15 abr\..*Total a pagar: \$1\.356\.000\.$/)).toBeVisible();
+  await expect(page.getByText('Vas a pagar 12 cuotas de $100.000: la primera el 15 abr y la última el 15 mar 2027. Intereses estimados: $156.000, se cobran aparte cada mes. Total a pagar: $1.356.000.')).toBeVisible();
   await page.getByRole('button', { name: 'Sí, guardar la compra' }).click();
   await expect(card.getByText('Debes en total $1.200.000')).toBeVisible();
   await expect(card.getByText('Vencido $124.000')).toBeVisible();

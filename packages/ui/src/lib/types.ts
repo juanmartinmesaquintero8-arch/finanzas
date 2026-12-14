@@ -192,6 +192,8 @@ export interface PurchaseView {
   /** Cuotas con su capital ya pagado (las anteriores a `next`) y cuotas que tiene hoy (terminar antes las reduce). */
   paidCount: number;
   installmentCount: number;
+  /** Ya recibió algún pago o está liquidada: solo se pueden cambiar la descripción y la categoría. */
+  locked: boolean;
 }
 
 export interface PendingFeeView {
@@ -361,6 +363,9 @@ export interface PurchasePreview {
   /** Solo las cuotas que faltan. */
   installments: InstallmentView[];
   totalInterest: string;
+  /** Comisión por pagar; '0' si no tiene o si ya hay cuotas pagadas. */
+  commission: string;
+  /** Capital que falta + `totalInterest` + `commission`. */
   totalToPay: string;
 }
 

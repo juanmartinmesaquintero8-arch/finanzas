@@ -1,6 +1,8 @@
 import { deleteDB } from 'idb';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openFinanzasDb, type FinanzasDb } from '@/data/database';
+import { formatMoneyCompact, purchaseSummary } from '@finanzas/ui';
+import { previewPurchase } from './card-service';
 import { createServices, type AppServices } from './create-services';
 
 let dbName = '';
@@ -202,6 +204,83 @@ describe('editar una compra con comisión', () => {
     expect(await s.cards.addPurchase(advance({ commission: undefined, paidInstallments: 1 }))).toEqual({ ok: true });
     const id = (await stored()).id;
     expect(await s.cards.updatePurchase(id, advance({ commission: '5000', paidInstallments: 1 }))).toEqual({ ok: false, error: LOCKED });
+  });
+});
+
+describe('vista previa de una compra', () => {
+  const NU = { id: 'nu', dueDay: 18, cutDay: 28, monthlyRatePpm: 0 };
+  const previewOf = (card: Parameters<typeof previewPurchase>[0], over: Record<string, unknown> = {}) => {
+    const result = previewPurchase(card, advance(over));
+    if (!result.ok) throw new Error(result.error);
+    return result.preview;
+  };
+
+  it('la comisión entra en el total, y es la misma que después se debe', async () => {
+    const preview = previewOf(NU);
+    expect(preview).toMatchObject({ commission: '5000', totalInterest: '0', totalToPay: '1005000' });
+    expect(preview.installments.map((i) => i.capital)).toEqual(Array.from({ length: 8 }, () => '125000'));
+    expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
+    expect(await s.cards.paymentShortcuts(cardId, '2026-11-03')).toMatchObject({ max: preview.totalToPay });
+  });
+
+  it('sin comisión, o en 0, es 0 y el total no cambia', () => {
+    expect(previewOf(NU, { commission: undefined })).toMatchObject({ commission: '0', totalToPay: '1000000' });
+    expect(previewOf(NU, { commission: '0' })).toMatchObject({ commission: '0', totalToPay: '1000000' });
+  });
+
+  it('con cuotas ya pagadas la comisión ya se pagó: no suma', () => {
+    expect(previewOf(NU, { paidInstallments: 2 })).toMatchObject({ commission: '0', totalToPay: '750000' });
+  });
+
+  it('el texto nunca dice un valor que no sea el de cada cuota, y el total es la suma de lo que se ve', () => {
+    const pesos = (text: string | undefined) => BigInt((text ?? '').replace(/\D/g, '') || '0');
+    for (const amount of ['100000', '100001', '999999', '1000000', '7', '71']) {
+      for (const installments of [1, 2, 3, 7, 8, 36, 72]) {
+        for (const monthlyRatePpm of [0, 20_000]) {
+          for (const commission of ['0', '5']) {
+            const preview = previewOf({ ...NU, monthlyRatePpm }, { amount, installments, commission });
+            const text = purchaseSummary(preview, '2026-11-03');
+            const uneven = text.match(/la primera de (\$[\d.]+) .* y (?:\d+|la última) de (\$[\d.]+) /);
+            const same = text.match(/^Vas a pagar \d+ cuotas? de (\$[\d.]+)/);
+            const said = preview.installments.map((_, i) => (uneven ? uneven[i === 0 ? 1 : 2] : same?.[1]));
+            expect(said, text).toEqual(preview.installments.map((i) => formatMoneyCompact(i.capital)));
+            const capital = said.reduce((sum, value) => sum + pesos(value), 0n);
+            const extra = pesos(text.match(/Comisión: (\$[\d.]+) /)?.[1]) + pesos(text.match(/Intereses estimados: (\$[\d.]+),/)?.[1]);
+            expect(pesos(text.match(/Total a pagar: (\$[\d.]+)$/)?.[1]), text).toBe(capital + extra);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe('la pantalla sabe qué compras ya no cambian', () => {
+  const locked = async () => (await s.cards.list())[0]!.purchases[0]!.locked;
+
+  it('con un pago de tarjeta, aunque solo cubra la comisión, y deja de estarlo al deshacerlo', async () => {
+    expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
+    expect(await locked()).toBe(false);
+    expect(await s.cards.payCard(cardId, { amount: '1000', paidOn: '2026-11-03', fromAccountId: accountId, paymentId: 'pg1' })).toEqual({ ok: true });
+    expect(await locked()).toBe(true);
+    expect(await s.cards.undoLastCardPayment(cardId)).toEqual({ ok: true });
+    expect(await locked()).toBe(false);
+  });
+
+  it('con cuotas ya pagadas al registrarla, o liquidada', async () => {
+    expect(await s.cards.addPurchase(advance({ paidInstallments: 2 }))).toEqual({ ok: true });
+    expect(await locked()).toBe(true);
+    await s.cards.removePurchase((await stored()).id);
+    expect(await s.cards.addPurchase(advance({ commission: undefined }))).toEqual({ ok: true });
+    expect(await s.cards.settle((await stored()).id, { fromAccountId: accountId, paidOn: '2026-11-03' })).toEqual({ ok: true });
+    expect(await locked()).toBe(true);
+  });
+
+  it('el pago de otra compra de la tarjeta no la bloquea', async () => {
+    expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
+    expect(await s.cards.addPurchase(advance({ description: 'Después', firstDueDate: '2027-01-18' }))).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, { amount: '1000', paidOn: '2026-11-03', fromAccountId: accountId, paymentId: 'pg1' })).toEqual({ ok: true });
+    const byName = Object.fromEntries((await s.cards.list())[0]!.purchases.map((p) => [p.description, p.locked]));
+    expect(byName).toEqual({ 'Avance a cuenta': true, Después: false });
   });
 });
 

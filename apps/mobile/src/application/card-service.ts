@@ -91,9 +91,12 @@ const CUT_LOCKED = 'Esta tarjeta ya tiene pagos con el pago único. Para cambiar
 const PAYMENT_ID = new RegExp(`^[A-Za-z0-9_-]{1,${MAX_CARD_ID}}$`);
 const LOCKED_PURCHASE = 'Esta compra ya tiene cuotas pagadas: solo puedes cambiar la descripción y la categoría.';
 
-/** ¿Algún pago de tarjeta reparte plata a esta compra? */
-const touchesPurchase = (payments: readonly CardPayment[], purchaseId: string): boolean =>
-  payments.some((p) => p.allocations.some((a) => a.kind !== 'FEE' && a.purchaseId === purchaseId));
+/** Las compras a las que algún pago de tarjeta les reparte plata. */
+const purchasesWithPayments = (payments: readonly CardPayment[]): Set<string> =>
+  new Set(payments.flatMap((p) => p.allocations.flatMap((a) => (a.kind === 'FEE' ? [] : [a.purchaseId]))));
+
+/** Con pagos o cerrada, una compra solo cambia de descripción y categoría. */
+const isLocked = (p: CardPurchase, withPayments: ReadonlySet<string>): boolean => p.paidInstallments > 0 || p.isClosed || withPayments.has(p.id);
 
 const lastSeqOf = (payments: readonly CardPayment[]): number => payments.reduce((max, p) => Math.max(max, p.seq), 0);
 
@@ -142,13 +145,15 @@ export function previewPurchase(card: CardTerms, input: PurchaseInput, agreed?: 
   try {
     const purchase = buildPurchase('vista-previa', input, card, agreed);
     const pending = buildInstallmentPlan(purchase).slice(purchase.paidInstallments);
-    const sum = (pick: (i: Installment) => Money) => Money.sum(pending.map(pick), CURRENCY).amount.toString();
+    const sum = (pick: (i: Installment) => Money) => Money.sum(pending.map(pick), CURRENCY);
+    const commission = commissionOwed(purchase, []);
     const preview: PurchasePreview = {
       totalCount: purchase.installments,
       remainingCount: pending.length,
       installments: pending.map(toInstallmentView),
-      totalInterest: sum((i) => i.interest),
-      totalToPay: sum((i) => i.total),
+      totalInterest: sum((i) => i.interest).amount.toString(),
+      commission: commission.amount.toString(),
+      totalToPay: sum((i) => i.total).add(commission).amount.toString(),
     };
     return { ok: true, preview };
   } catch (e) {
@@ -224,15 +229,16 @@ function billedInterest(due: readonly DueItem[]): Map<string, BilledInterest> {
  * La próxima cuota es la primera con capital por pagar, y las anteriores a ella cuentan como pagadas: el interés
  * que aún puedan deber se cobra aparte, en el extracto.
  */
-function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, billed: BilledInterest): PurchaseView {
+function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, billed: BilledInterest, locked: boolean): PurchaseView {
   if (!balance) {
-    return { ...purchaseFields(p), paidCount: p.paidInstallments, installmentCount: p.installments, next: null, commissionOwed: '0', interestOwed: '0', interestOverdue: '0' };
+    return { ...purchaseFields(p), locked, paidCount: p.paidInstallments, installmentCount: p.installments, next: null, commissionOwed: '0', interestOwed: '0', interestOverdue: '0' };
   }
   const { schedule } = balance;
   const index = schedule.findIndex((r) => r.capitalDue.greaterThan(r.capitalPaid));
   const row = schedule[index];
   return {
     ...purchaseFields(p),
+    locked,
     paidCount: row ? index : schedule.length,
     installmentCount: schedule.length,
     next: row
@@ -248,7 +254,7 @@ function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, b
   };
 }
 
-function purchaseFields(p: CardPurchase): Omit<PurchaseView, 'next' | 'paidCount' | 'installmentCount' | 'commissionOwed' | 'interestOwed' | 'interestOverdue'> {
+function purchaseFields(p: CardPurchase): Omit<PurchaseView, 'next' | 'locked' | 'paidCount' | 'installmentCount' | 'commissionOwed' | 'interestOwed' | 'interestOverdue'> {
   return {
     id: p.id,
     cardId: p.cardId,
@@ -368,7 +374,8 @@ export class CardService {
     const snapshot = cardSnapshot(card, own, ownPayments, today);
     const balances = new Map(snapshot.balances.map((b) => [b.purchase.id, b]));
     const interest = billedInterest(snapshot.due);
-    const views = own.map((p) => toPurchaseView(p, balances.get(p.id), interest.get(p.id) ?? NO_INTEREST)).sort(byPendingFirst);
+    const withPayments = purchasesWithPayments(ownPayments);
+    const views = own.map((p) => toPurchaseView(p, balances.get(p.id), interest.get(p.id) ?? NO_INTEREST, isLocked(p, withPayments))).sort(byPendingFirst);
     const overdue = snapshot.due.filter((i) => i.overdue);
     const statement = cardStatement(card, own, ownPayments, today, CURRENCY, snapshot);
     const payable = statement.totalPayment.isPositive(); // El pago total del extracto es `maxPayment`.
@@ -559,8 +566,7 @@ export class CardService {
     return writeAction(this.ctx, async () => {
       const existing = await this.requirePurchase(id);
       if (input.cardId !== existing.cardId) throw new AppError('Una compra no se puede pasar a otra tarjeta.');
-      const paid = existing.paidInstallments > 0 || existing.isClosed || touchesPurchase(await this.ctx.cardPayments.findByCard(existing.cardId), id);
-      if (paid) {
+      if (isLocked(existing, purchasesWithPayments(await this.ctx.cardPayments.findByCard(existing.cardId)))) {
         this.assertLockedFieldsUnchanged(existing, input);
         assertTextLength('description', input.description);
         assertTextLength('category', input.category);

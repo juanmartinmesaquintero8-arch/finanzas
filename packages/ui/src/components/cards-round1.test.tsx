@@ -17,14 +17,14 @@ const lost2: FeeImpact = { lostCount: 2, lostAmount: '36000', changedCount: 0 };
 const LOST = 'Dejarás de ver 2 cuotas de manejo por $36.000.';
 
 const inst = (number: number, dueDate: string, total = '118000') => ({ number, dueDate, capital: '100000', interest: '18000', total });
-const preview: PurchasePreview = { totalCount: 2, remainingCount: 2, installments: [inst(1, '2026-12-15'), inst(2, '2027-01-15')], totalInterest: '36000', totalToPay: '236000' };
+const preview: PurchasePreview = { totalCount: 2, remainingCount: 2, installments: [inst(1, '2026-12-15'), inst(2, '2027-01-15')], totalInterest: '36000', totalToPay: '236000', commission: '0' };
 
 /** La próxima cuota de una compra: solo su capital. */
 const next = (number: number, dueDate: string) => ({ number, dueDate, capital: '100000' });
 
 const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
   id: 'p1', cardId: 'c1', description: 'Nevera', category: 'Hogar', amount: '1200000', installments: 12, paidInstallments: 0, purchaseDate: '2026-08-02', firstDueDate: '2026-09-15',
-  monthlyRatePpm: 20000, closedOn: null, dueDayAnchor: 15, paidCount: 0, installmentCount: 12, commission: '0', commissionOwed: '0', interestOwed: '0', interestOverdue: '0', next: next(1, '2026-12-15'), ...over,
+  monthlyRatePpm: 20000, closedOn: null, dueDayAnchor: 15, paidCount: 0, installmentCount: 12, commission: '0', commissionOwed: '0', interestOwed: '0', interestOverdue: '0', locked: false, next: next(1, '2026-12-15'), ...over,
 });
 const card = (over: Partial<CardView> = {}): CardView => ({
   id: 'c1', name: 'Visa', dueDay: 15, cutDay: 5, paymentAccountId: 'bc', feeKind: 'FIXED_MONTHLY', feeAmount: '18000', rateBasis: 'MV', rateText: '2', monthlyRatePpm: 20000, chargesInterest: true, debt: '900000',
