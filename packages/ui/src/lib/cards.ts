@@ -205,8 +205,7 @@ function installmentsText({ totalCount: n, installments }: PurchasePreview, on: 
   const last = installments[n - 1]!;
   if (n === 1) return `Vas a pagar 1 cuota de ${money(first.capital)} el ${on(first)}.`;
   if (first.capital === last.capital) return `Vas a pagar ${n} cuotas de ${money(first.capital)}: la primera el ${on(first)} y la última el ${on(last)}.`;
-  const rest = n === 2 ? `la última de ${money(last.capital)} el ${on(last)}` : `${n - 1} de ${money(last.capital)} hasta el ${on(last)}`;
-  return `Vas a pagar ${n} cuotas: la primera de ${money(first.capital)} el ${on(first)} y ${rest}.`;
+  return `Vas a pagar ${n} cuotas: la primera de ${money(first.capital)} el ${on(first)} y ${n - 1} de ${money(last.capital)} hasta el ${on(last)}.`;
 }
 
 /**
@@ -224,10 +223,9 @@ export function purchaseSummary(p: PurchasePreview, today: string): string {
     if (p.remainingCount === 1) return `Te falta 1 de ${p.totalCount} cuotas: ${at(first)}. ${totals}`;
     return `Te faltan ${p.remainingCount} de ${p.totalCount} cuotas. La próxima: ${at(first)}. La última: ${at(last)}. ${totals}`;
   }
-  const single = p.totalCount === 1;
   const sentences = [installmentsText(p, on)];
-  if (BigInt(p.commission) > 0n) sentences.push(`Comisión: ${money(p.commission)} con ${single ? 'esa' : 'la primera'} cuota.`);
-  if (BigInt(p.totalInterest) > 0n) sentences.push(`Intereses estimados: ${money(p.totalInterest)}, se cobran aparte${single ? '' : ' cada mes'}.`);
+  if (BigInt(p.commission) > 0n) sentences.push(`Comisión: ${money(p.commission)} con la primera cuota.`);
+  if (BigInt(p.totalInterest) > 0n) sentences.push(`Intereses estimados: ${money(p.totalInterest)}, se cobran aparte cada mes.`);
   return [...sentences, `Total a pagar: ${money(p.totalToPay)}.`].join(' ');
 }
 

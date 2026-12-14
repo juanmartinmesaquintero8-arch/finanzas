@@ -167,11 +167,11 @@ describe('textos de fechas y resumen', () => {
 
   it.each([
     ['una cuota', preview([50000]), 'Vas a pagar 1 cuota de $50.000 el 15 dic. Total a pagar: $50.000.'],
-    ['una cuota con comisión e intereses', preview([50000], { interest: 1000, commission: 5000 }), 'Vas a pagar 1 cuota de $50.000 el 15 dic. Comisión: $5.000 con esa cuota. Intereses estimados: $1.000, se cobran aparte. Total a pagar: $56.000.'],
+    ['una cuota con comisión e intereses', preview([50000], { interest: 1000, commission: 5000 }), 'Vas a pagar 1 cuota de $50.000 el 15 dic. Comisión: $5.000 con la primera cuota. Intereses estimados: $1.000, se cobran aparte cada mes. Total a pagar: $56.000.'],
     ['iguales con intereses y comisión', preview(equal(3, 100000), { interest: 12000, commission: 5000 }), 'Vas a pagar 3 cuotas de $100.000: la primera el 15 dic y la última el 15 feb 2027. Comisión: $5.000 con la primera cuota. Intereses estimados: $12.000, se cobran aparte cada mes. Total a pagar: $317.000.'],
     ['la primera lleva los pesos que sobran', preview([33334, 33333, 33333]), 'Vas a pagar 3 cuotas: la primera de $33.334 el 15 dic y 2 de $33.333 hasta el 15 feb 2027. Total a pagar: $100.000.'],
     ['la primera distinta, con intereses y comisión', preview([33334, 33333, 33333], { interest: 4000, commission: 5000 }), 'Vas a pagar 3 cuotas: la primera de $33.334 el 15 dic y 2 de $33.333 hasta el 15 feb 2027. Comisión: $5.000 con la primera cuota. Intereses estimados: $4.000, se cobran aparte cada mes. Total a pagar: $109.000.'],
-    ['dos cuotas distintas', preview([50001, 50000]), 'Vas a pagar 2 cuotas: la primera de $50.001 el 15 dic y la última de $50.000 el 15 ene 2027. Total a pagar: $100.001.'],
+    ['dos cuotas distintas', preview([50001, 50000]), 'Vas a pagar 2 cuotas: la primera de $50.001 el 15 dic y 1 de $50.000 hasta el 15 ene 2027. Total a pagar: $100.001.'],
     ['faltan dos', preview(equal(2, 100000), { totalCount: 12, interest: 6000 }), 'Te faltan 2 de 12 cuotas. La próxima: $100.000 el 15 dic. La última: $100.000 el 15 ene 2027. Intereses por pagar: $6.000. Total por pagar: $206.000.'],
     ['falta una', preview([100000], { totalCount: 12, interest: 2000 }), 'Te falta 1 de 12 cuotas: $100.000 el 15 dic. Intereses por pagar: $2.000. Total por pagar: $102.000.'],
     ['no falta ninguna', preview([], { totalCount: 12 }), 'Ya tienes pagadas las 12 cuotas. No queda nada por pagar.'],
