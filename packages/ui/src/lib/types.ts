@@ -206,8 +206,8 @@ export interface PendingFeeView {
 /** Resumen de la tarjeta para su próxima fecha de pago, como el extracto del banco. */
 export interface CardStatementView {
   dueDate: string;
-  /** Periodo facturado; null si la tarjeta no tiene día de corte. */
-  period: { from: string; to: string } | null;
+  /** Periodo del extracto; null si la tarjeta no tiene día de corte. `closed`: su corte ya pasó y sus cuotas ya cuentan. */
+  period: { from: string; to: string; closed: boolean } | null;
   installments: string;
   interest: string;
   fees: string;

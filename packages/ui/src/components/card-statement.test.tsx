@@ -11,7 +11,7 @@ const accounts: Account[] = [{ id: 'bc', name: 'Bancolombia', type: 'BANK', init
 /** El avance de 1.000.000 a 8 cuotas con comisión de 5.000, visto el 1 de diciembre. */
 const statement = (over: Partial<CardStatementView> = {}): CardStatementView => ({
   dueDate: '2026-12-18',
-  period: { from: '2026-10-29', to: '2026-11-28' },
+  period: { from: '2026-10-29', to: '2026-11-28', closed: true },
   installments: '125000',
   interest: '0',
   fees: '0',
@@ -131,14 +131,41 @@ describe('extracto dentro de la tarjeta', () => {
     ['en diciembre', '2026-12-31'],
     ['en enero', '2027-01-20'],
   ])('un periodo que cruza de año lleva el año en los dos extremos, visto %s', (_, today) => {
-    show({ statement: statement({ dueDate: '2027-01-30', period: { from: '2026-12-29', to: '2027-01-28' } }) }, today);
+    show({ statement: statement({ dueDate: '2027-01-30', period: { from: '2026-12-29', to: '2027-01-28', closed: true } }) }, today);
     expect(within(extract()).getByText('Periodo 29 dic 2026 – 28 ene 2027')).toBeInTheDocument();
+  });
+
+  describe('mientras el periodo no ha cerrado', () => {
+    const open = (over: Partial<CardStatementView> = {}) =>
+      statement({ dueDate: '2027-01-18', period: { from: '2026-11-29', to: '2026-12-28', closed: false }, installments: '0', commissions: '0', minimumPayment: '0', totalPayment: '875000', ...over });
+    const NOTE = 'Este extracto cierra el 28 dic. Después de ese día se suman al pago mínimo las cuotas de tus compras que debas pagar el 18 ene 2027.';
+
+    it('avisa cuándo cierra y qué se suma después; las cifras no cambian', () => {
+      show({ statement: open() }, '2026-12-20');
+      expect(within(extract()).getByText(NOTE)).toBeInTheDocument();
+      expect(rows()).toEqual([
+        ['Pago mínimo', '$0'],
+        ['Pago total', '$875.000'],
+      ]);
+    });
+
+    it('también avisa con un mínimo mayor que 0', () => {
+      show({ overdue: '125000', statement: open({ installments: '125000', minimumPayment: '125000' }) }, '2026-12-20');
+      expect(within(extract()).getByText(NOTE)).toBeInTheDocument();
+      expect(rows()).toContainEqual(['Pago mínimo', '$125.000']);
+    });
+
+    it('ya cerrado, no dice nada', () => {
+      show({ statement: open({ period: { from: '2026-11-29', to: '2026-12-28', closed: true } }) }, '2026-12-29');
+      expect(within(extract()).getByText('Periodo 29 nov – 28 dic')).toBeInTheDocument();
+      expect(within(extract()).queryByText(/cierra/)).toBeNull();
+    });
   });
 
   it('sin corte no hay periodo', () => {
     show({ cutDay: null, statement: statement({ period: null }) });
     expect(within(extract()).getByText('Fecha límite 18 dic')).toBeInTheDocument();
-    expect(within(extract()).queryByText(/Periodo/)).toBeNull();
+    expect(within(extract()).queryByText(/Periodo|cierra/)).toBeNull();
   });
 
   it('sin nada que pagar no hay extracto ni botón de pagar', () => {

@@ -98,6 +98,9 @@ Pago total              $…          lo más que se puede pagar hoy (maxPayment
 - Las líneas en cero no se muestran. Si todo es cero, no hay resumen ni botón de pagar (como hoy).
 - "Debes en total" sigue igual: capital pendiente.
 - Lo vencido se sigue avisando en rojo, como hoy.
+- Entre el día de pago y el corte el periodo aún está abierto y sus cuotas no entran al pago mínimo. El resumen lo
+  dice: "Este extracto cierra el 28 dic. Después de ese día se suman al pago mínimo las cuotas de tus compras que
+  debas pagar el 18 ene". Las cifras no cambian. Sin día de corte no hay periodo ni aviso.
 
 ### 6.3 Pagar tarjeta
 - Tres opciones: **Pago mínimo** (el valor de 6.2), **Pago total** y **Otro valor** (monto libre). Las dos primeras

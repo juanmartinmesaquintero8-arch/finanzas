@@ -28,7 +28,7 @@ describe('cardStatement', () => {
   it('Nu 1 dic: fecha límite 18 dic, periodo 29 oct – 28 nov, 125.000 + 20.000 + 5.000 = 150.000; total 1.025.000', () => {
     const s = cardStatement(nu(), [avance({ monthlyRatePpm: 20_000 })], [], d('2026-12-01'));
     expect(s.dueDate).toEqual(d('2026-12-18'));
-    expect(s.period).toEqual({ from: d('2026-10-29'), to: d('2026-11-28') });
+    expect(s.period).toEqual({ from: d('2026-10-29'), to: d('2026-11-28'), closed: true });
     expect(amounts(s)).toEqual([125_000n, 20_000n, 0n, 5_000n, 0n, 150_000n, 1_025_000n]);
   });
 
@@ -37,7 +37,7 @@ describe('cardStatement', () => {
     const pays = pay(nu(), [av], '2026-12-01', 400_000);
     const s = cardStatement(nu(), [av], pays, d('2027-01-05'));
     expect(s.dueDate).toEqual(d('2027-01-18'));
-    expect(s.period).toEqual({ from: d('2026-11-29'), to: d('2026-12-28') });
+    expect(s.period).toEqual({ from: d('2026-11-29'), to: d('2026-12-28'), closed: true });
     // Total: capital pendiente (1.000.000 − 375.000) + el interés de la cuota 2.
     expect(amounts(s)).toEqual([125_000n, 12_500n, 0n, 0n, 125_000n, 12_500n, 637_500n]);
   });
@@ -72,7 +72,70 @@ describe('cardStatement', () => {
   });
 });
 
+describe('cardStatement: periodo abierto o cerrado', () => {
+  const at = (on: string, o: Parameters<typeof nu>[0] = {}) => cardStatement(nu(o), [avance()], [], d(on));
+
+  it.each([
+    ['el día de pago, aún con el extracto anterior', '2026-12-18', '2026-12-18', '2026-11-28', true],
+    ['el día siguiente al pago', '2026-12-19', '2027-01-18', '2026-12-28', false],
+    ['la víspera del corte', '2026-12-27', '2027-01-18', '2026-12-28', false],
+    ['el día del corte', '2026-12-28', '2027-01-18', '2026-12-28', false],
+    ['el día después del corte', '2026-12-29', '2027-01-18', '2026-12-28', true],
+    ['ya en el año nuevo', '2027-01-01', '2027-01-18', '2026-12-28', true],
+  ])('corte 28, %s', (_, on, dueDate, to, closed) => {
+    const s = at(on);
+    expect(s.dueDate).toEqual(d(dueDate));
+    expect(s.period).toMatchObject({ to: d(to), closed });
+  });
+
+  it.each([
+    ['2026-12-30', false],
+    ['2026-12-31', false],
+    ['2027-01-01', true],
+  ])('corte 31, el cambio de año: %s', (on, closed) => {
+    expect(at(on, { cutDay: 31 }).period).toMatchObject({ to: d('2026-12-31'), closed });
+  });
+
+  it.each([
+    ['2027-02-27', false],
+    ['2027-02-28', false],
+    ['2027-03-01', true],
+  ])('corte 31 en febrero, que cierra el 28: %s', (on, closed) => {
+    const s = at(on, { cutDay: 31 });
+    expect(s.dueDate).toEqual(d('2027-03-18'));
+    expect(s.period).toMatchObject({ to: d('2027-02-28'), closed });
+  });
+
+  it('la cuota del 18 ene entra al pago mínimo justo cuando el periodo pasa a cerrado', () => {
+    const inherited = [avance({ paidInstallments: 1 })];
+    const see = (on: string) => {
+      const s = cardStatement(nu(), inherited, [], d(on));
+      return [s.period!.closed, s.minimumPayment.amount];
+    };
+    expect(see('2026-12-28')).toEqual([false, 0n]);
+    expect(see('2026-12-29')).toEqual([true, 125_000n]);
+  });
+});
+
 describe('cardStatement: propiedades (simulación con generador fijo)', () => {
+  it('con el periodo abierto, ninguna cuota de la fecha límite está todavía en el pago mínimo', () => {
+    const rand = fixedRandom(97531n);
+    let waiting = 0;
+    for (let scenario = 0; scenario < 100; scenario++) {
+      const { card: c, purchases } = randomCardScenario(rand);
+      let day = d('2026-02-01');
+      for (let step = 0; step < 14; step++) {
+        day = nextPaymentDay(rand, day);
+        const s = cardStatement(c, purchases, [], day);
+        if (!s.period || s.period.closed) continue;
+        const onDueDate = (time: Date) => time.getTime() === s.dueDate.getTime();
+        expect(cardDue(c, purchases, [], day).filter((i) => i.kind !== 'FEE' && onDueDate(i.dueDate))).toEqual([]);
+        if (purchaseBalances(c, purchases, [], day).some((b) => b.advanceRows.some((r) => onDueDate(r.dueDate)))) waiting++;
+      }
+    }
+    expect(waiting).toBeGreaterThan(20);
+  });
+
   it('el adelanto es el capital que pagos anteriores pusieron en las cuotas del periodo; 0 ≤ adelanto ≤ cuotas; total ≥ mínimo', () => {
     const rand = fixedRandom(24681357n);
     let checks = 0;

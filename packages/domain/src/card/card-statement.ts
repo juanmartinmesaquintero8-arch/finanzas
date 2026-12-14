@@ -10,8 +10,11 @@ import { CreditCard } from './credit-card';
 export interface CardStatement {
   /** Fecha límite: la próxima fecha de pago. */
   dueDate: Date;
-  /** Periodo facturado (del día siguiente al corte anterior hasta el corte); null si la tarjeta no tiene corte. */
-  period: { from: Date; to: Date } | null;
+  /**
+   * Periodo del extracto (del día siguiente al corte anterior hasta el corte); null si la tarjeta no tiene corte.
+   * `closed`: su corte ya pasó (`isBilled`). Mientras es false, las cuotas de `dueDate` aún no están en `minimumPayment`.
+   */
+  period: { from: Date; to: Date; closed: boolean } | null;
   /** Capital vencido y del periodo, contando lo ya adelantado (`advance`). */
   installments: Money;
   interest: Money;
@@ -58,7 +61,7 @@ export function cardStatement(
   let period: CardStatement['period'] = null;
   if (card.cutDay !== undefined) {
     const to = cutBefore(dueDate, card.cutDay);
-    period = { from: addDaysUTC(cutBefore(to, card.cutDay), 1), to };
+    period = { from: addDaysUTC(cutBefore(to, card.cutDay), 1), to, closed: isBilled({ cutDate: to, dueDate }, today, until) };
   }
   return { dueDate, period, installments, interest, fees, commissions, advance, minimumPayment, totalPayment };
 }

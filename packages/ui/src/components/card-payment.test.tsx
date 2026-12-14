@@ -59,7 +59,7 @@ const card = (over: Partial<CardView> = {}): CardView => ({
   payable: true,
   statement: {
     dueDate: '2026-11-15',
-    period: { from: '2026-10-06', to: '2026-11-05' },
+    period: { from: '2026-10-06', to: '2026-11-05', closed: true },
     installments: '100000',
     interest: '18000',
     fees: '18000',

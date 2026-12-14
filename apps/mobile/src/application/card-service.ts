@@ -323,7 +323,7 @@ function signatureOf(total: Money, paidOn: Date, allocations: readonly Allocatio
 function toStatementView(s: CardStatement): CardStatementView {
   return {
     dueDate: isoDay(s.dueDate),
-    period: s.period && { from: isoDay(s.period.from), to: isoDay(s.period.to) },
+    period: s.period && { from: isoDay(s.period.from), to: isoDay(s.period.to), closed: s.period.closed },
     installments: s.installments.amount.toString(),
     interest: s.interest.amount.toString(),
     fees: s.fees.amount.toString(),

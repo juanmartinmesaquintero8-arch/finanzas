@@ -35,6 +35,12 @@ export function CardStatement({ cardName, statement, today }: { cardName: string
           <dd>{formatMoneyCompact(statement.totalPayment)}</dd>
         </div>
       </dl>
+      {/* Entre el pago y el corte el mínimo aún no trae las cuotas de la fecha límite: sin este aviso parecería que no se debe nada. */}
+      {period && !period.closed && (
+        <p className={styles.help}>
+          {`Este extracto cierra el ${formatDueDate(period.to, today)}. Después de ese día se suman al pago mínimo las cuotas de tus compras que debas pagar el ${formatDueDate(dueDate, today)}.`}
+        </p>
+      )}
       {BigInt(statement.interest) > 0n && <p className={styles.help}>Los intereses son un estimado: el banco los calcula por días y pueden variar unos pesos.</p>}
     </section>
   );

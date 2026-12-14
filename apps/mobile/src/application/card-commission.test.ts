@@ -692,7 +692,7 @@ describe('extracto de la tarjeta', () => {
     now = DEC_1;
     expect(await statement()).toEqual({
       dueDate: '2026-12-18',
-      period: { from: '2026-10-29', to: '2026-11-28' },
+      period: { from: '2026-10-29', to: '2026-11-28', closed: true },
       installments: '125000',
       interest: '0',
       fees: '0',
@@ -724,6 +724,15 @@ describe('extracto de la tarjeta', () => {
   it('antes del primer corte el mínimo es 0 y el total ya se puede pagar', async () => {
     expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
     expect(await statement()).toMatchObject({ dueDate: '2026-11-18', installments: '0', commissions: '0', minimumPayment: '0', totalPayment: '1005000' });
+  });
+
+  it('el periodo trae si ya cerró: abierto hasta el día del corte, cerrado desde el siguiente', async () => {
+    expect(await s.cards.addPurchase(advance({ paidInstallments: 1 }))).toEqual({ ok: true });
+    const period = { from: '2026-11-29', to: '2026-12-28' };
+    now = new Date('2026-12-28T17:00:00Z');
+    expect(await statement()).toMatchObject({ dueDate: '2027-01-18', period: { ...period, closed: false }, minimumPayment: '0', totalPayment: '875000' });
+    now = new Date('2026-12-29T17:00:00Z');
+    expect(await statement()).toMatchObject({ dueDate: '2027-01-18', period: { ...period, closed: true }, minimumPayment: '125000', totalPayment: '875000' });
   });
 
   it('sin día de corte no hay periodo', async () => {

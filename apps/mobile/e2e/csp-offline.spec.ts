@@ -226,10 +226,15 @@ const NU = 'Credito nu';
 const advanceCard = (page: Page) => page.locator('li', { has: page.getByRole('heading', { name: NU }) });
 
 /** Las líneas del extracto, todas y en orden: así una línea de más o una cifra distinta también falla. */
-async function expectStatement(page: Page, dates: { due: string; period: string }, lines: [label: string, amount: string][]): Promise<void> {
+async function expectStatement(page: Page, dates: { due: string; period: string; closes?: string }, lines: [label: string, amount: string][]): Promise<void> {
   const statement = page.getByRole('region', { name: `Extracto de ${NU}` });
   await expect(statement.getByText(`Fecha límite ${dates.due}`, { exact: true })).toBeVisible();
   await expect(statement.getByText(`Periodo ${dates.period}`, { exact: true })).toBeVisible();
+  // Solo mientras el periodo sigue abierto se avisa cuándo cierra.
+  const note = statement.getByText(/^Este extracto cierra/);
+  if (dates.closes) {
+    await expect(note).toHaveText(`Este extracto cierra el ${dates.closes}. Después de ese día se suman al pago mínimo las cuotas de tus compras que debas pagar el ${dates.due}.`);
+  } else await expect(note).toHaveCount(0);
   await expect(statement.getByRole('term')).toHaveText(lines.map(([label]) => label));
   await expect(statement.getByRole('definition')).toHaveText(lines.map(([, amount]) => amount));
 }
@@ -371,6 +376,14 @@ test('copia de seguridad: el avance pagado en parte se recupera en un navegador 
   await page.clock.setFixedTime(new Date('2026-12-01T12:00:00-05:00'));
   await page.reload();
   await payOther(page, '200000', '$200.000', '$70.000 quedan como adelanto del pago del 18 ene');
+
+  // Entre el pago y el corte, el mínimo de enero aún está en 0: el extracto dice cuándo cierra.
+  await page.clock.setFixedTime(new Date('2026-12-20T12:00:00-05:00'));
+  await page.goto('programados/?tipo=tarjetas');
+  await expectStatement(page, { due: '18 ene 2027', period: '29 nov – 28 dic', closes: '28 dic' }, [
+    ['Pago mínimo', '$0'],
+    ['Pago total', '$805.000'],
+  ]);
 
   // Pasado el corte de diciembre, el adelanto de 70.000 baja el pago de enero: 125.000 − 70.000.
   const AFTER_CUT = new Date('2026-12-29T12:00:00-05:00');

@@ -29,7 +29,7 @@ const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
 const card = (over: Partial<CardView> = {}): CardView => ({
   id: 'c1', name: 'Visa', dueDay: 15, cutDay: 5, paymentAccountId: 'bc', feeKind: 'FIXED_MONTHLY', feeAmount: '18000', rateBasis: 'MV', rateText: '2', monthlyRatePpm: 20000, chargesInterest: true, debt: '900000',
   purchases: [purchase()], pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }], lastPaidFeeMonth: null, overdue: '0', lastCardPayment: null, payable: true,
-  statement: { dueDate: '2026-11-15', period: { from: '2026-10-06', to: '2026-11-05' }, installments: '0', interest: '0', fees: '0', commissions: '0', advance: '0', minimumPayment: '0', totalPayment: '900000' }, ...over,
+  statement: { dueDate: '2026-11-15', period: { from: '2026-10-06', to: '2026-11-05', closed: true }, installments: '0', interest: '0', fees: '0', commissions: '0', advance: '0', minimumPayment: '0', totalPayment: '900000' }, ...over,
 });
 
 function api(over: Partial<CardsApi> = {}): CardsApi {
@@ -112,7 +112,7 @@ describe('I3, I5, M3, M4 en la lista', () => {
   });
 
   it('M4: una cuota vencida lo dice; la que vence hoy no', () => {
-    const statement = { dueDate: TODAY, period: { from: '2026-09-26', to: '2026-10-25' }, installments: '200000', interest: '0', fees: '0', commissions: '0', advance: '0', minimumPayment: '200000', totalPayment: '2400000' };
+    const statement = { dueDate: TODAY, period: { from: '2026-09-26', to: '2026-10-25', closed: true }, installments: '200000', interest: '0', fees: '0', commissions: '0', advance: '0', minimumPayment: '200000', totalPayment: '2400000' };
     const late = purchase({ firstDueDate: '2026-10-08', next: next(1, '2026-10-08') });
     const dueToday = purchase({ id: 'p2', description: 'Hoy', firstDueDate: TODAY, next: next(1, TODAY) });
     setup(card({ dueDay: 8, cutDay: 25, debt: '2400000', overdue: '100000', pendingFees: [], statement, purchases: [late, dueToday] }));
