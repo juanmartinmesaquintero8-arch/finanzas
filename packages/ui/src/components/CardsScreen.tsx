@@ -117,9 +117,9 @@ function NextInstallment({ next, count, today }: { next: InstallmentView; count:
   const which = `cuota ${next.number} de ${count}`;
   const amount = formatMoneyCompact(next.capital);
   const date = formatDueDate(next.dueDate, today);
-  if (next.dueDate >= today) return <p className={styles.meta}>{`${which} · ${amount} el ${date}`}</p>;
+  if (next.dueDate >= today) return <p className={`${styles.meta} ${styles.installment}`}>{`${which} · ${amount} el ${date}`}</p>;
   return (
-    <p className={`${styles.meta} ${styles.lateLine}`}>
+    <p className={`${styles.meta} ${styles.installment} ${styles.lateLine}`}>
       {`${which} · `}
       <strong className={styles.late}>{`Vencida el ${date}: ${amount}`}</strong>
     </p>

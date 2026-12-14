@@ -130,11 +130,14 @@
   color: var(--muted);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
-  text-wrap: balance;
 }
 
 /* «cuota 1 de 8 · …» va en su propia línea: se ve con mayúscula inicial, como las demás. */
-.meta::first-letter {
+.installment {
+  text-wrap: balance;
+}
+
+.installment::first-letter {
   text-transform: uppercase;
 }
 
