@@ -189,7 +189,7 @@ export interface PurchaseView {
   interestOverdue: string;
   /** La primera cuota con capital por pagar, con solo el capital que le falta; null si ya no se debe capital o está liquidada. */
   next: NextInstallmentView | null;
-  /** Cuotas con su capital ya pagado (las anteriores a `next`) y cuotas que tiene hoy (terminar antes las reduce). */
+  /** Cuotas con su capital ya pagado (las anteriores a `next`) y cuotas que tiene hoy (un pago de la versión anterior pudo reducirlas). */
   paidCount: number;
   installmentCount: number;
   /** Ya recibió algún pago o está liquidada: solo se pueden cambiar la descripción y la categoría. */
