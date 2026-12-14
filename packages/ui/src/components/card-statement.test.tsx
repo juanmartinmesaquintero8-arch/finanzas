@@ -128,6 +128,14 @@ describe('extracto dentro de la tarjeta', () => {
     ]);
   });
 
+  it.each([
+    ['en diciembre', '2026-12-31'],
+    ['en enero', '2027-01-20'],
+  ])('un periodo que cruza de año lleva el año en los dos extremos, visto %s', (_, today) => {
+    show({ statement: statement({ dueDate: '2027-01-30', period: { from: '2026-12-29', to: '2027-01-28' } }) }, today);
+    expect(within(extract()).getByText('Periodo 29 dic 2026 – 28 ene 2027')).toBeInTheDocument();
+  });
+
   it('sin corte no hay periodo', () => {
     show({ cutDay: null, statement: statement({ period: null }) });
     expect(within(extract()).getByText('Fecha límite 18 dic')).toBeInTheDocument();
@@ -143,7 +151,10 @@ describe('extracto dentro de la tarjeta', () => {
 
   it('lo vencido se sigue avisando en la cabecera, aparte del extracto', () => {
     show({ overdue: '125000', statement: statement({ installments: '250000', minimumPayment: '255000' }) });
-    const notice = screen.getByText('Vencido $125.000');
+    const notice = screen.getByText(/Vencido/);
+    expect(notice).toBeVisible();
+    expect(notice).toHaveTextContent(/^Vencido \$125\.000$/);
+    expect(screen.getByRole('heading', { name: 'Credito nu' }).parentElement).toContainElement(notice);
     expect(extract()).not.toContainElement(notice);
   });
 });

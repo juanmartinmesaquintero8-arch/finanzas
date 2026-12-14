@@ -352,7 +352,8 @@ export class CardService {
     const last = ownPayments[ownPayments.length - 1];
     const snapshot = cardSnapshot(card, own, ownPayments, today);
     const overdue = snapshot.due.filter((i) => i.overdue);
-    const payable = maxPayment(card, own, ownPayments, today, CURRENCY, snapshot).isPositive();
+    const statement = cardStatement(card, own, ownPayments, today, CURRENCY, snapshot);
+    const payable = statement.totalPayment.isPositive(); // El pago total del extracto es `maxPayment`.
     return {
       id: card.id,
       name: card.name,
@@ -373,7 +374,7 @@ export class CardService {
       overdue: Money.sum(overdue.map((i) => i.amount), CURRENCY).amount.toString(),
       lastCardPayment: last ? { id: last.id, total: last.total.amount.toString(), paidOn: isoDay(last.paidOn) } : null,
       payable,
-      statement: payable ? toStatementView(cardStatement(card, own, ownPayments, today, CURRENCY, snapshot)) : null,
+      statement: payable ? toStatementView(statement) : null,
     };
   }
 

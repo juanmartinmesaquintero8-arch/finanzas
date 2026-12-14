@@ -53,7 +53,17 @@ const card = (over: Partial<CardView> = {}): CardView => ({
   overdue: '0',
   lastCardPayment: null,
   payable: true,
-  statement: null,
+  statement: {
+    dueDate: '2026-11-15',
+    period: { from: '2026-10-06', to: '2026-11-05' },
+    installments: '100000',
+    interest: '18000',
+    fees: '18000',
+    commissions: '0',
+    advance: '0',
+    minimumPayment: '136000',
+    totalPayment: '936000',
+  },
   ...over,
 });
 
@@ -187,12 +197,12 @@ describe('la tarjeta en la lista', () => {
   });
 
   it('sin deuda ni manejo no ofrece pagar', () => {
-    setup([card({ debt: '0', purchases: [], pendingFees: [], next: null, payable: false })]);
+    setup([card({ debt: '0', purchases: [], pendingFees: [], next: null, payable: false, statement: null })]);
     expect(screen.queryByRole('button', { name: /^Pagar tarjeta/ })).toBeNull();
   });
 
   it('solo un manejo futuro (después de la próxima fecha de pago): lo lista, pero no ofrece pagar', () => {
-    setup([card({ debt: '0', purchases: [], next: null, pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }], payable: false })]);
+    setup([card({ debt: '0', purchases: [], next: null, pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }], payable: false, statement: null })]);
     expect(screen.getByText('Manejo Visa Bancolombia (noviembre 2026)')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Pagar tarjeta/ })).toBeNull();
   });

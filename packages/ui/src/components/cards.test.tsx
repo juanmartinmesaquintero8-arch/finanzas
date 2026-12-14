@@ -67,7 +67,8 @@ const card = (over: Partial<CardView> = {}): CardView => ({
   overdue: '0',
   lastCardPayment: null,
   payable: true,
-  statement: null,
+  // Hoy no toca pagar nada: la cuota 4 y el manejo vencen el 15 de diciembre.
+  statement: { dueDate: '2026-11-15', period: { from: '2026-10-06', to: '2026-11-05' }, installments: '0', interest: '0', fees: '0', commissions: '0', advance: '0', minimumPayment: '0', totalPayment: '900000' },
   ...over,
 });
 

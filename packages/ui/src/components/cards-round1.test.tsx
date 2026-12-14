@@ -25,7 +25,8 @@ const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
 });
 const card = (over: Partial<CardView> = {}): CardView => ({
   id: 'c1', name: 'Visa', dueDay: 15, cutDay: 5, paymentAccountId: 'bc', feeKind: 'FIXED_MONTHLY', feeAmount: '18000', rateBasis: 'MV', rateText: '2', monthlyRatePpm: 20000, chargesInterest: true, debt: '900000',
-  next: { amount: '118000', date: '2026-12-15' }, purchases: [purchase()], pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }], lastPaidFeeMonth: null, overdue: '0', lastCardPayment: null, payable: true, statement: null, ...over,
+  next: { amount: '118000', date: '2026-12-15' }, purchases: [purchase()], pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }], lastPaidFeeMonth: null, overdue: '0', lastCardPayment: null, payable: true,
+  statement: { dueDate: '2026-11-15', period: { from: '2026-10-06', to: '2026-11-05' }, installments: '0', interest: '0', fees: '0', commissions: '0', advance: '0', minimumPayment: '0', totalPayment: '900000' }, ...over,
 });
 
 function api(over: Partial<CardsApi> = {}): CardsApi {

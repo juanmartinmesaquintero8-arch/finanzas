@@ -495,6 +495,23 @@ describe('extracto de la tarjeta', () => {
     expect((await s.cards.list()).find((c) => c.id === id)!.statement).toMatchObject({ period: null, totalPayment: '1005000' });
   });
 
+  it('hay extracto justo cuando se puede pagar: comisión sin facturar, con adelanto y con todo pagado', async () => {
+    const check = async (on: string, max: string) => {
+      const card = (await s.cards.list()).find((c) => c.id === cardId)!;
+      expect(await s.cards.paymentShortcuts(cardId, on)).toMatchObject({ ok: true, max });
+      expect(card.payable, on).toBe(max !== '0');
+      expect(card.statement?.totalPayment ?? null, on).toBe(max === '0' ? null : max);
+    };
+    expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
+    await check('2026-11-03', '1005000');
+    now = DEC_1;
+    expect(await s.cards.payCard(cardId, pay())).toEqual({ ok: true });
+    now = JAN_5;
+    await check('2027-01-05', '625000');
+    expect(await s.cards.payCard(cardId, pay({ amount: '625000', paidOn: '2027-01-05', paymentId: 'pg2' }))).toEqual({ ok: true });
+    await check('2027-01-05', '0');
+  });
+
   it('sin nada que pagar no hay extracto', async () => {
     expect((await s.cards.list())[0]).toMatchObject({ payable: false, statement: null });
   });

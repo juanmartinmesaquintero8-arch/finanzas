@@ -1,7 +1,13 @@
 import { statementLines } from '../lib/cards';
-import { formatDueDate, formatMoneyCompact } from '../lib/format';
+import { formatDueDate, formatMoneyCompact, formatShortDate } from '../lib/format';
 import type { CardStatementView } from '../lib/types';
 import styles from './CreditCards.module.css';
+
+/** "29 oct – 28 nov". Si el periodo cruza de año, los dos extremos llevan su año: con uno solo, el otro se presta a duda. */
+function periodText({ from, to }: NonNullable<CardStatementView['period']>, today: string): string {
+  const format = from.slice(0, 4) === to.slice(0, 4) ? (day: string) => formatDueDate(day, today) : formatShortDate;
+  return `Periodo ${format(from)} – ${format(to)}`;
+}
 
 /** El extracto de la próxima fecha de pago: las líneas que suman el pago mínimo y, aparte, el pago total. */
 export function CardStatement({ cardName, statement, today }: { cardName: string; statement: CardStatementView; today: string }) {
@@ -10,7 +16,7 @@ export function CardStatement({ cardName, statement, today }: { cardName: string
     <section className={styles.statement} aria-label={`Extracto de ${cardName}`}>
       <div>
         <p className={styles.statementDue}>{`Fecha límite ${formatDueDate(dueDate, today)}`}</p>
-        {period && <p className={styles.meta}>{`Periodo ${formatDueDate(period.from, today)} – ${formatDueDate(period.to, today)}`}</p>}
+        {period && <p className={styles.meta}>{periodText(period, today)}</p>}
       </div>
       <dl className={styles.statementList}>
         {statementLines(statement).map((line) => (
