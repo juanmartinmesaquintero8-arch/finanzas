@@ -2,7 +2,7 @@ import { Money } from '../money/money';
 import { assertDomain } from '../shared/domain-validation.error';
 import { Allocation, CardPayment } from './card-payment';
 import { CardPurchase } from './card-purchase';
-import { beyondDue, CardSnapshot, cardSnapshot, compareDue, DueItem, PurchaseBalance } from './card-due';
+import { beyondDue, CardSnapshot, compareDue, DueItem, PurchaseBalance, snapshotFor } from './card-due';
 import { CreditCard, YearMonth } from './credit-card';
 
 export interface AllocateOptions {
@@ -105,7 +105,7 @@ export interface PaymentPreview {
  * Desglose de un pago antes de confirmarlo: manejo aparte y, por compra, comisión, interés, capital debido y adelanto.
  * Una parte de cuota es adelanto solo si lleva capital y esa cuota no tiene capital en lo debido (`cardDue`);
  * su interés, si lo hay, va siempre a intereses. Fees + Σ de las líneas de cada compra = el valor pagado.
- * `snapshot`: el `cardSnapshot` de estos mismos datos, si ya se tiene.
+ * `snapshot`: el `cardSnapshot` de estos mismos datos, si ya se tiene; falla si es de otros.
  */
 export function paymentPreview(
   card: CreditCard,
@@ -113,11 +113,11 @@ export function paymentPreview(
   payments: readonly CardPayment[],
   on: Date,
   amount: Money,
-  snapshot: CardSnapshot = cardSnapshot(card, purchases, payments, on),
+  snapshot?: CardSnapshot,
 ): PaymentPreview {
   const currency = amount.currency;
   const zero = Money.zero(currency);
-  const { due, balances } = snapshot;
+  const { due, balances } = snapshotFor(card, purchases, payments, on, snapshot);
   const allocations = allocatePayment(due, amount, { purchases: balances });
   const dueCapital = new Set<string>(due.filter((i) => i.kind === 'CAPITAL').map((i) => `${i.purchaseId}:${i.number}`));
   const dueDates = new Map<string, Date>(balances.flatMap((b) => b.schedule.map((r) => [`${b.purchase.id}:${r.number}`, r.dueDate] as const)));

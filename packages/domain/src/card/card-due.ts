@@ -53,6 +53,8 @@ export interface PurchaseBalance {
 export interface CardSnapshot {
   due: DueItem[];
   balances: PurchaseBalance[];
+  /** Con qué se calculó (`day` en milisegundos UTC): quien lo reutiliza comprueba que sea lo mismo que le pasan. */
+  source: { card: CreditCard; purchases: readonly CardPurchase[]; payments: readonly CardPayment[]; day: number };
 }
 
 // Las tarjetas empiezan en 2000 como pronto (ver CreditCard), así que nada vence antes.
@@ -172,7 +174,27 @@ export function cardSnapshot(card: CreditCard, purchases: readonly CardPurchase[
     return balanceOf(purchase, schedule, owed, billed, today, until);
   });
   due.sort(compareDue(new Map(open.map((p) => [p.id, p.purchaseDate.getTime()]))));
-  return { due, balances };
+  return { due, balances, source: { card, purchases, payments, day: today } };
+}
+
+/**
+ * El `snapshot` recibido o, si no hay, uno nuevo. Uno de otra tarjeta, otras listas u otro día daría cifras equivocadas
+ * sin avisar: es un error de programación, no del usuario, y por eso no es un `DomainValidationError`.
+ * Las listas se comparan por referencia, sin recorrerlas: no se deben modificar después de calcular el `snapshot`.
+ */
+export function snapshotFor(
+  card: CreditCard,
+  purchases: readonly CardPurchase[],
+  payments: readonly CardPayment[],
+  on: Date,
+  snapshot?: CardSnapshot,
+): CardSnapshot {
+  if (!snapshot) return cardSnapshot(card, purchases, payments, on);
+  const { source } = snapshot;
+  if (source.card !== card || source.purchases !== purchases || source.payments !== payments || source.day !== startOfDayUTC(on).getTime()) {
+    throw new Error('El cardSnapshot se calculó con otra tarjeta, otras compras, otros pagos u otro día.');
+  }
+  return snapshot;
 }
 
 /**
@@ -204,7 +226,7 @@ export function beyondDue(b: PurchaseBalance): Money[] {
  * Lo más que se puede pagar hoy = lo vencido y del periodo (`cardDue`) + lo que cada compra permite además (`beyondDue`).
  * Equivale a liquidar hoy: capital restante más el interés ya fijado (corte pasado), facturado o no;
  * una cuota aún sin corte no suma interés porque pagarla antes del corte lo deja en cero.
- * `snapshot`: el `cardSnapshot` de estos mismos datos, si ya se tiene.
+ * `snapshot`: el `cardSnapshot` de estos mismos datos, si ya se tiene; falla si es de otros.
  */
 export function maxPayment(
   card: CreditCard,
@@ -212,10 +234,11 @@ export function maxPayment(
   payments: readonly CardPayment[],
   on: Date,
   currency = 'COP',
-  snapshot: CardSnapshot = cardSnapshot(card, purchases, payments, on),
+  snapshot?: CardSnapshot,
 ): Money {
-  const due = snapshot.due.map((i) => i.amount);
-  const extra = snapshot.balances.flatMap(beyondDue);
+  const { due: items, balances } = snapshotFor(card, purchases, payments, on, snapshot);
+  const due = items.map((i) => i.amount);
+  const extra = balances.flatMap(beyondDue);
   return Money.sum([...due, ...extra], due[0]?.currency ?? extra[0]?.currency ?? currency);
 }
 
@@ -286,7 +309,7 @@ export function cardCommitmentsWithPayments(
   }
 
   for (const card of cards) {
-    for (const fee of feesOwed(card, purchases, cardPayments(card, payments), to)) {
+    for (const fee of feesOwed(card, purchases, cardsById.get(card.id)!.own, to)) {
       out.push({
         scheduledExpenseId: card.id,
         kind: 'CARD_FEE',
