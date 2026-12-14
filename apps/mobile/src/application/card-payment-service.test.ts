@@ -439,7 +439,7 @@ describe('borrar o editar una compra con pagos nuevos', () => {
     const base = { cardId, description: 'Nevera', amount: '1200000', installments: 12, purchaseDate: '2026-03-02', firstDueDate: '2026-04-15', category: 'Hogar' };
     expect(await s.cards.updatePurchase(purchaseId, { ...base, amount: '1000000' })).toEqual({
       ok: false,
-      error: 'Esta compra ya tiene cuotas pagadas: solo puedes cambiar la descripción y la categoría.',
+      error: 'Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría.',
     });
     expect(await s.cards.updatePurchase(purchaseId, { ...base, description: 'Nevera grande', category: 'Casa' })).toEqual({ ok: true });
   });

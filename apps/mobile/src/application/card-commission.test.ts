@@ -17,7 +17,7 @@ let now = new Date('2026-11-03T15:00:00Z');
 const DEC_1 = new Date('2026-12-01T17:00:00Z');
 const JAN_5 = new Date('2027-01-05T17:00:00Z');
 
-const LOCKED = 'Esta compra ya tiene cuotas pagadas: solo puedes cambiar la descripción y la categoría.';
+const LOCKED = 'Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría.';
 const INTEREST = 'Intereses y manejo';
 const OWED = 'Esta compra tiene comisión pendiente: págala con «Pagar tarjeta».';
 
@@ -229,7 +229,10 @@ describe('vista previa de una compra', () => {
   });
 
   it('con cuotas ya pagadas la comisión ya se pagó: no suma', () => {
-    expect(previewOf(NU, { paidInstallments: 2 })).toMatchObject({ commission: '0', totalToPay: '750000' });
+    expect(previewOf(NU, { paidInstallments: 2 })).toMatchObject({ commission: '0', settledCommission: '5000', totalToPay: '750000' });
+    expect(previewOf(NU, { paidInstallments: 8 })).toMatchObject({ commission: '0', settledCommission: '5000', totalToPay: '0' });
+    expect(previewOf(NU, { paidInstallments: 2, commission: '0' })).toMatchObject({ settledCommission: '0' });
+    expect(previewOf(NU)).toMatchObject({ commission: '5000', settledCommission: '0' });
   });
 
   it('el texto nunca dice un valor que no sea el de cada cuota, y el total es la suma de lo que se ve', () => {

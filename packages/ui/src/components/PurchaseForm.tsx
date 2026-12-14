@@ -15,6 +15,7 @@ const INSTALLMENT_OPTIONS = ['1', '3', '6', '12', '24', '36', 'Otro'].map((v) =>
 const PREVIEW_ROWS = 3;
 /** Lo que suele cobrar el banco por un avance; se puede cambiar. */
 const USUAL_COMMISSION = '5000';
+const CARD_GONE = 'No encontramos esta tarjeta. Cierra el formulario y revisa tus tarjetas.';
 
 interface Props {
   cards: CardView[];
@@ -51,7 +52,7 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
   const [confirming, setConfirming] = useState<{ input: PurchaseInput; warning: string | null } | null>(null);
   const [checking, setChecking] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const { pending, error, submit } = useSubmit(onDone);
+  const { pending, error, setError, submit } = useSubmit(onDone);
 
   const card = cards.find((c) => c.id === cardId);
   const firstDueDate = editedFirstDue ?? (card ? api.suggestFirstDueDate(card, purchaseDate) : null) ?? '';
@@ -71,6 +72,26 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
 
   // Se calcula de la tarjeta de ahora, como al guardar: lo que se confirma y lo que se guarda son lo mismo.
   const previewed = useMemo(() => (confirming && card ? api.previewPurchase(card, confirming.input, purchase) : null), [api, card, confirming, purchase]);
+
+  // Si la tarjeta cambió y ya no se puede calcular, no hay qué confirmar: se vuelve al formulario con el motivo.
+  const failure = confirming && !previewed?.ok ? (previewed?.error ?? CARD_GONE) : null;
+  useEffect(() => {
+    if (failure === null) return;
+    setError(null);
+    setFormError(failure);
+    setConfirming(null);
+  }, [failure, setError]);
+
+  // Quien usa lector de pantalla oye el resumen al abrirse; al volver, se sigue en el monto.
+  const isConfirming = confirming !== null && failure === null;
+  const wasConfirming = useRef(false);
+  const summaryRef = useRef<HTMLParagraphElement>(null);
+  const amountRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (isConfirming) summaryRef.current?.focus();
+    else if (wasConfirming.current) amountRef.current?.focus();
+    wasConfirming.current = isConfirming;
+  }, [isConfirming]);
 
   function save(input: PurchaseInput) {
     void submit(() => (purchase ? api.updatePurchase(purchase.id, input) : api.addPurchase(input)));
@@ -114,6 +135,7 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
+    setError(null);
     const result = validatePurchaseForm(values);
     if (!result.ok) {
       setErrors(result.errors);
@@ -150,7 +172,7 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
     const hasInterest = BigInt(preview.totalInterest) > 0n;
     return (
       <section className={`${ui.card} ${ui.stack} ${styles.tall}`} aria-label="Confirmar compra">
-        <p className={styles.summary}>{purchaseSummary(preview, today)}</p>
+        <p ref={summaryRef} tabIndex={-1} className={styles.summary}>{purchaseSummary(preview, today)}</p>
         {rows.length > 0 && (
           <ul className={styles.previewList}>
             {rows.map((i) => (
@@ -242,7 +264,7 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
         <label className={ui.label} htmlFor="cp-amount">
           Monto
         </label>
-        <input id="cp-amount" className={ui.input} inputMode="numeric" autoComplete="off" placeholder="$ 0" value={amountText} aria-invalid={errors.amount ? 'true' : undefined} onChange={(e) => setAmountText(formatGroupedDigits(e.target.value))} />
+        <input ref={amountRef} id="cp-amount" className={ui.input} inputMode="numeric" autoComplete="off" placeholder="$ 0" value={amountText} aria-invalid={errors.amount ? 'true' : undefined} onChange={(e) => setAmountText(formatGroupedDigits(e.target.value))} />
         {errors.amount && <p className={ui.error}>{errors.amount}</p>}
       </div>
       <ChipGroup label="Número de cuotas" options={INSTALLMENT_OPTIONS} value={choice} onChange={setChoice} />

@@ -365,6 +365,8 @@ export interface PurchasePreview {
   totalInterest: string;
   /** Comisión por pagar; '0' si no tiene o si ya hay cuotas pagadas. */
   commission: string;
+  /** Comisión que se da por pagada porque la compra se registra con cuotas ya pagadas; '0' si no. No entra en el total. */
+  settledCommission: string;
   /** Capital que falta + `totalInterest` + `commission`. */
   totalToPay: string;
 }

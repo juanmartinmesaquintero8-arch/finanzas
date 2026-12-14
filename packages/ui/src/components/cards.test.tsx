@@ -27,6 +27,7 @@ const preview12: PurchasePreview = {
   totalInterest: '156000',
   totalToPay: '1356000',
   commission: '0',
+  settledCommission: '0',
 };
 
 const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
@@ -140,8 +141,8 @@ describe('textos de fechas y resumen', () => {
   });
 
   /** Vista previa con esos capitales, uno por mes desde el 15 de diciembre; el total es la suma de sus partes. */
-  const preview = (capitals: number[], over: { interest?: number; commission?: number; totalCount?: number } = {}): PurchasePreview => {
-    const { interest = 0, commission = 0, totalCount = capitals.length } = over;
+  const preview = (capitals: number[], over: { interest?: number; commission?: number; settled?: number; totalCount?: number } = {}): PurchasePreview => {
+    const { interest = 0, commission = 0, settled = 0, totalCount = capitals.length } = over;
     const paid = totalCount - capitals.length;
     return {
       totalCount,
@@ -151,6 +152,7 @@ describe('textos de fechas y resumen', () => {
       totalInterest: String(interest),
       totalToPay: String(capitals.reduce((sum, c) => sum + c, 0) + interest + commission),
       commission: String(commission),
+      settledCommission: String(settled),
     };
   };
   const equal = (n: number, capital: number) => Array.from({ length: n }, () => capital);
@@ -161,19 +163,22 @@ describe('textos de fechas y resumen', () => {
 
   it('el avance de Nu: 8 × $125.000 y $5.000 en la primera fecha', () => {
     const rows = Array.from({ length: 8 }, (_, i) => installment(i + 1, addMonthsISO('2026-12-18', i), '125000', '125000', '0'));
-    expect(purchaseSummary({ totalCount: 8, remainingCount: 8, installments: rows, totalInterest: '0', totalToPay: '1005000', commission: '5000' }, '2026-12-01'))
+    expect(purchaseSummary({ totalCount: 8, remainingCount: 8, installments: rows, totalInterest: '0', totalToPay: '1005000', commission: '5000', settledCommission: '0' }, '2026-12-01'))
       .toBe('Vas a pagar 8 cuotas de $125.000: la primera el 18 dic y la última el 18 jul 2027. Comisión: $5.000 con la primera cuota. Total a pagar: $1.005.000.');
   });
 
   it.each([
     ['una cuota', preview([50000]), 'Vas a pagar 1 cuota de $50.000 el 15 dic. Total a pagar: $50.000.'],
-    ['una cuota con comisión e intereses', preview([50000], { interest: 1000, commission: 5000 }), 'Vas a pagar 1 cuota de $50.000 el 15 dic. Comisión: $5.000 con la primera cuota. Intereses estimados: $1.000, se cobran aparte cada mes. Total a pagar: $56.000.'],
+    ['una cuota con comisión e intereses', preview([50000], { interest: 1000, commission: 5000 }), 'Vas a pagar 1 cuota de $50.000 el 15 dic. Comisión: $5.000 con esa cuota. Intereses estimados: $1.000, se cobran aparte. Total a pagar: $56.000.'],
     ['iguales con intereses y comisión', preview(equal(3, 100000), { interest: 12000, commission: 5000 }), 'Vas a pagar 3 cuotas de $100.000: la primera el 15 dic y la última el 15 feb 2027. Comisión: $5.000 con la primera cuota. Intereses estimados: $12.000, se cobran aparte cada mes. Total a pagar: $317.000.'],
     ['la primera lleva los pesos que sobran', preview([33334, 33333, 33333]), 'Vas a pagar 3 cuotas: la primera de $33.334 el 15 dic y 2 de $33.333 hasta el 15 feb 2027. Total a pagar: $100.000.'],
     ['la primera distinta, con intereses y comisión', preview([33334, 33333, 33333], { interest: 4000, commission: 5000 }), 'Vas a pagar 3 cuotas: la primera de $33.334 el 15 dic y 2 de $33.333 hasta el 15 feb 2027. Comisión: $5.000 con la primera cuota. Intereses estimados: $4.000, se cobran aparte cada mes. Total a pagar: $109.000.'],
-    ['dos cuotas distintas', preview([50001, 50000]), 'Vas a pagar 2 cuotas: la primera de $50.001 el 15 dic y 1 de $50.000 hasta el 15 ene 2027. Total a pagar: $100.001.'],
+    ['dos cuotas distintas', preview([50001, 50000]), 'Vas a pagar 2 cuotas: la primera de $50.001 el 15 dic y la última de $50.000 el 15 ene 2027. Total a pagar: $100.001.'],
     ['faltan dos', preview(equal(2, 100000), { totalCount: 12, interest: 6000 }), 'Te faltan 2 de 12 cuotas. La próxima: $100.000 el 15 dic. La última: $100.000 el 15 ene 2027. Intereses por pagar: $6.000. Total por pagar: $206.000.'],
     ['falta una', preview([100000], { totalCount: 12, interest: 2000 }), 'Te falta 1 de 12 cuotas: $100.000 el 15 dic. Intereses por pagar: $2.000. Total por pagar: $102.000.'],
+    ['faltan dos, con la comisión ya pagada', preview(equal(2, 125000), { totalCount: 8, settled: 5000 }), 'Te faltan 2 de 8 cuotas. La próxima: $125.000 el 15 dic. La última: $125.000 el 15 ene 2027. Intereses por pagar: $0. Total por pagar: $250.000. La comisión de $5.000 se da por pagada.'],
+    ['falta una, con la comisión ya pagada', preview([125000], { totalCount: 8, settled: 7500 }), 'Te falta 1 de 8 cuotas: $125.000 el 15 dic. Intereses por pagar: $0. Total por pagar: $125.000. La comisión de $7.500 se da por pagada.'],
+    ['no falta ninguna, con la comisión ya pagada', preview([], { totalCount: 8, settled: 5000 }), 'Ya tienes pagadas las 8 cuotas. No queda nada por pagar. La comisión de $5.000 se da por pagada.'],
     ['no falta ninguna', preview([], { totalCount: 12 }), 'Ya tienes pagadas las 12 cuotas. No queda nada por pagar.'],
   ])('%s: solo capital en cada cuota, y lo demás aparte', (_, p, text) => {
     expect(purchaseSummary(p, TODAY)).toBe(text);
@@ -544,6 +549,51 @@ describe('PurchaseForm', () => {
       expect(screen.getByText(/Total a pagar: \$1\.356\.000\.$/)).toBeInTheDocument();
       rerender(form(card({ monthlyRatePpm: 10000 })));
       expect(screen.getByText(/Total a pagar: \$1\.278\.000\.$/)).toBeInTheDocument();
+    });
+
+    it.each<[string, (a: CardsApi) => CardView[], string]>([
+      ['el cálculo nuevo falla', (a) => {
+        vi.mocked(a.previewPurchase).mockReturnValue({ ok: false, error: 'El monto es demasiado grande.' });
+        return [card({ monthlyRatePpm: 90000 })];
+      }, 'El monto es demasiado grande.'],
+      ['la tarjeta ya no está', () => [card({ id: 'c2', name: 'Otra' })], 'No encontramos esta tarjeta. Cierra el formulario y revisa tus tarjetas.'],
+    ])('con la confirmación abierta, si %s, vuelve al formulario y dice por qué', async (_, change, message) => {
+      const a = api({ addPurchase: vi.fn().mockResolvedValue({ ok: false, error: 'Un error anterior.' }) });
+      const form = (cards: CardView[]) => <PurchaseForm cards={cards} today={TODAY} api={a} initialCardId="c1" onDone={vi.fn()} onCancel={vi.fn()} />;
+      const { rerender } = render(form([card()]));
+      await fill();
+      await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Sí, guardar la compra' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Un error anterior.');
+      rerender(form(change(a)));
+      expect(screen.queryByRole('region', { name: 'Confirmar compra' })).toBeNull();
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+      expect(screen.getByLabelText('Qué compraste')).toHaveValue('Nevera');
+      expect(screen.getByLabelText('Monto')).toHaveFocus();
+    });
+
+    it('el foco va al resumen al abrirse, y al monto al corregir; al abrir el formulario no se mueve', async () => {
+      setup();
+      expect(document.body).toHaveFocus();
+      await fill();
+      await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+      expect(screen.getByText(/^Vas a pagar 12 cuotas/)).toHaveFocus();
+      await userEvent.click(screen.getByRole('button', { name: 'Ver las 12' }));
+      expect(screen.getByRole('button', { name: 'Ver menos' })).toHaveFocus();
+      await userEvent.click(screen.getByRole('button', { name: 'Corregir' }));
+      expect(screen.getByLabelText('Monto')).toHaveFocus();
+    });
+
+    it('un error al guardar no se queda en el formulario al volver a intentar', async () => {
+      setup({ addPurchase: vi.fn().mockResolvedValue({ ok: false, error: 'Un error anterior.' }) });
+      await fill();
+      await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Sí, guardar la compra' }));
+      await screen.findByRole('alert');
+      await userEvent.click(screen.getByRole('button', { name: 'Corregir' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+      expect(screen.getByRole('region', { name: 'Confirmar compra' })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
     });
 
     it('si se cambia un dato mientras se revisa el manejo, esa confirmación se descarta', async () => {

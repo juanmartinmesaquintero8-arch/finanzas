@@ -17,7 +17,7 @@ const lost2: FeeImpact = { lostCount: 2, lostAmount: '36000', changedCount: 0 };
 const LOST = 'Dejarás de ver 2 cuotas de manejo por $36.000.';
 
 const inst = (number: number, dueDate: string, total = '118000') => ({ number, dueDate, capital: '100000', interest: '18000', total });
-const preview: PurchasePreview = { totalCount: 2, remainingCount: 2, installments: [inst(1, '2026-12-15'), inst(2, '2027-01-15')], totalInterest: '36000', totalToPay: '236000', commission: '0' };
+const preview: PurchasePreview = { totalCount: 2, remainingCount: 2, installments: [inst(1, '2026-12-15'), inst(2, '2027-01-15')], totalInterest: '36000', totalToPay: '236000', commission: '0', settledCommission: '0' };
 
 /** La próxima cuota de una compra: solo su capital. */
 const next = (number: number, dueDate: string) => ({ number, dueDate, capital: '100000' });

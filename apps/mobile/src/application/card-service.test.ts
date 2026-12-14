@@ -225,7 +225,7 @@ describe('compras: editar y borrar', () => {
     expect(await purchaseRow(p.id)).toMatchObject({ description: 'Otra', category: 'Casa', paidInstallments: 1 });
     expect(await s.cards.updatePurchase(p.id, purchaseInput(card.id, { amount: '1' }))).toEqual({
       ok: false,
-      error: 'Esta compra ya tiene cuotas pagadas: solo puedes cambiar la descripción y la categoría.',
+      error: 'Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría.',
     });
     expect((await purchaseRow(p.id))!.amount).toBe('1200000');
   });

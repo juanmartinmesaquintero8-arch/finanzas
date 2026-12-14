@@ -89,7 +89,7 @@ const NOTHING_TO_UNDO = 'Esta tarjeta no tiene pagos para deshacer.';
 const CUT_LOCKED = 'Esta tarjeta ya tiene pagos con el pago único. Para cambiar el día de corte, primero deshazlos con «Deshacer último pago de la tarjeta».';
 /** El id del pago lo crea el cliente; con él, `pt-<id>-<nn>` siempre cabe en un id válido de movimiento. */
 const PAYMENT_ID = new RegExp(`^[A-Za-z0-9_-]{1,${MAX_CARD_ID}}$`);
-const LOCKED_PURCHASE = 'Esta compra ya tiene cuotas pagadas: solo puedes cambiar la descripción y la categoría.';
+const LOCKED_PURCHASE = 'Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría.';
 
 /** Las compras a las que algún pago de tarjeta les reparte plata. */
 const purchasesWithPayments = (payments: readonly CardPayment[]): Set<string> =>
@@ -153,6 +153,7 @@ export function previewPurchase(card: CardTerms, input: PurchaseInput, agreed?: 
       installments: pending.map(toInstallmentView),
       totalInterest: sum((i) => i.interest).amount.toString(),
       commission: commission.amount.toString(),
+      settledCommission: purchase.commission.subtract(commission).amount.toString(),
       totalToPay: sum((i) => i.total).add(commission).amount.toString(),
     };
     return { ok: true, preview };
