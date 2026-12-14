@@ -58,20 +58,30 @@ describe('propiedades de los recálculos', () => {
     return xs;
   };
 
-  it('suman B, no suben ninguna cuota, no crecen hacia adelante y no dejan ceros', () => {
+  // Timeout explícito: cientos de miles de comprobaciones tardan más de 5 s en equipos lentos o con batería.
+  it('suman B, no suben ninguna cuota, no crecen hacia adelante y no dejan ceros', { timeout: 30_000 }, () => {
     let cases = 0;
     for (let i = 0; i < 2000; i++) {
       const old = randomNonIncreasing();
       const total = sum(old);
       const B = next(total + 1n);
-      for (const result of [shortenCapitals(old, B), lowerCapitals(old, B)]) {
-        expect(sum(result)).toBe(B);
-        expect(result.length <= old.length).toBe(true);
+      for (const [name, result] of [
+        ['shortenCapitals', shortenCapitals(old, B)],
+        ['lowerCapitals', lowerCapitals(old, B)],
+      ] as const) {
+        // Se guarda el primer incumplimiento y se afirma una sola vez por caso (expect por elemento era lo lento).
+        let broken: string | null = null;
+        const check = (ok: boolean, what: string) => {
+          if (!ok && broken === null) broken = what;
+        };
+        check(sum(result) === B, 'suman B');
+        check(result.length <= old.length, 'no más cuotas que antes');
         result.forEach((x, j) => {
-          expect(x > 0n).toBe(true);
-          expect(x <= old[j]).toBe(true);
-          if (j > 0) expect(x <= result[j - 1]).toBe(true);
+          check(x > 0n, `cuota ${j} mayor que cero`);
+          check(x <= old[j], `cuota ${j} no sube`);
+          if (j > 0) check(x <= result[j - 1], `cuota ${j} no crece hacia adelante`);
         });
+        expect(broken, `${name}: caso ${i}, B=${B}, viejo=[${old}], resultado=[${result}]`).toBeNull();
         cases++;
       }
     }

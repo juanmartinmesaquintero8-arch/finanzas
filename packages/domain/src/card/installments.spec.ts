@@ -149,27 +149,36 @@ describe('propiedades del plan', () => {
   const counts = [1, 2, 3, 7, 11, 12, 13, 24, 36, 48, 71, 72];
   const rates = [0, 1, 19_997, 20_000, 100_000];
 
-  it('capital suma D; total e interés no suben; ningún capital negativo', () => {
+  // Timeout explícito: cientos de miles de comprobaciones tardan más de 5 s en equipos lentos o con batería.
+  it('capital suma D; total e interés no suben; ningún capital negativo', { timeout: 30_000 }, () => {
     let cases = 0;
     for (const D of amounts) {
       for (const N of counts) {
         const rate = rates[Number(next(BigInt(rates.length)))];
         const plan = buildInstallmentPlan(make({ amount: D, installments: N, monthlyRatePpm: rate }));
-        expect(plan).toHaveLength(N);
-        const sum = plan.reduce((a, i) => a + i.capital.amount, 0n);
-        expect(sum).toBe(D);
-        for (let k = 0; k < N; k++) {
+        // Se guarda el primer incumplimiento y se afirma una sola vez por caso (expect por cuota era lo lento).
+        let broken: string | null = null;
+        const check = (ok: boolean, what: string) => {
+          if (!ok && broken === null) broken = what;
+        };
+        check(plan.length === N, 'tiene N cuotas');
+        check(plan.reduce((a, i) => a + i.capital.amount, 0n) === D, 'el capital suma D');
+        for (let k = 0; k < plan.length; k++) {
           const inst = plan[k];
-          expect(inst.number).toBe(k + 1);
-          expect(inst.capital.amount >= 0n).toBe(true);
-          expect(inst.interest.amount >= 0n).toBe(true);
-          expect(inst.total.amount).toBe(inst.capital.amount + inst.interest.amount);
+          check(inst.number === k + 1, `cuota ${k}: número`);
+          check(inst.capital.amount >= 0n, `cuota ${k}: capital no negativo`);
+          check(inst.interest.amount >= 0n, `cuota ${k}: interés no negativo`);
+          check(inst.total.amount === inst.capital.amount + inst.interest.amount, `cuota ${k}: total = capital + interés`);
           if (k > 0) {
-            expect(inst.total.amount <= plan[k - 1].total.amount).toBe(true);
-            expect(inst.interest.amount <= plan[k - 1].interest.amount).toBe(true);
-            expect(inst.balanceBefore.amount).toBe(plan[k - 1].balanceBefore.amount - plan[k - 1].capital.amount);
+            check(inst.total.amount <= plan[k - 1].total.amount, `cuota ${k}: el total no sube`);
+            check(inst.interest.amount <= plan[k - 1].interest.amount, `cuota ${k}: el interés no sube`);
+            check(
+              inst.balanceBefore.amount === plan[k - 1].balanceBefore.amount - plan[k - 1].capital.amount,
+              `cuota ${k}: el saldo encadena`,
+            );
           }
         }
+        expect(broken, `caso D=${D}, N=${N}, tasa=${rate}`).toBeNull();
         cases++;
       }
     }
