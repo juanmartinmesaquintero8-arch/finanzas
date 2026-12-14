@@ -65,7 +65,7 @@ import { LegacyLockedError } from '@/data/idb-ledger-store';
 import { latestFeeMonths } from './card-payment-id';
 import { paymentLines } from './card-payment-lines';
 import { INT64_MAX, MAX_CARD_ID, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_TEXT } from './limits';
-import { AppError, CURRENCY, assertTextLength, isoDay, notFound, parseDay, parseMoney, toMessage, writeAction, type ServiceContext } from './support';
+import { AppError, CURRENCY, assertTextLength, isExpected, isoDay, notFound, parseDay, parseMoney, toMessage, writeAction, type ServiceContext } from './support';
 
 /** Categoría de los gastos que no son capital: intereses, comisiones y cuotas de manejo. */
 const INTEREST_CATEGORY = 'Intereses y manejo';
@@ -782,7 +782,7 @@ export class CardService {
       const thisMonth = snapshot.due.reduce((sum, i) => sum + i.amount.amount, 0n);
       return { ok: true, thisMonth: thisMonth.toString(), max: maxPayment(card, purchases, payments, paidOn, CURRENCY, snapshot).amount.toString() };
     } catch (e) {
-      return { ok: false, error: toMessage(e) };
+      return { ok: false, error: toMessage(e), ...(isExpected(e) ? {} : { retry: true }) };
     }
   }
 

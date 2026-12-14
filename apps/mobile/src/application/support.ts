@@ -79,12 +79,14 @@ export const isoDay = (d: Date): string => d.toISOString().slice(0, 10);
 
 const GENERIC_ERROR = 'Ocurrió un error inesperado. Intenta de nuevo.';
 
+/** El usuario puede corregirlo (una fecha, un monto); cualquier otro fallo es inesperado y sirve reintentar. */
+export function isExpected(e: unknown): e is Error {
+  return e instanceof AppError || e instanceof DomainValidationError || e instanceof InvalidMoneyError || e instanceof UnknownAccountError;
+}
+
 /** Convierte cualquier fallo en un mensaje simple en español; nunca lanza al componente. */
 export function toMessage(e: unknown): string {
-  if (e instanceof AppError || e instanceof DomainValidationError || e instanceof InvalidMoneyError || e instanceof UnknownAccountError) {
-    return e.message;
-  }
-  return GENERIC_ERROR;
+  return isExpected(e) ? e.message : GENERIC_ERROR;
 }
 
 /** Ejecuta una escritura y avisa del cambio sólo si salió bien. */

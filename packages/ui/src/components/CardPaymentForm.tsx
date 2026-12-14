@@ -6,6 +6,7 @@ import { formatDueDate, formatGroupedDigits, formatMoneyCompact, formatMonthLong
 import type { Account, CardPaymentPreview, CardPaymentPreviewInput, CardPaymentPreviewResult, CardView } from '../lib/types';
 import { useSubmit } from '../lib/use-submit';
 import { ChipGroup } from './ChipGroup';
+import { PaymentOptions, usePaymentOptions, type PaymentChoice } from './PaymentOptions';
 import styles from './CreditCards.module.css';
 import form from './Form.module.css';
 import ui from './ui.module.css';
@@ -28,9 +29,6 @@ interface Review {
   preview: CardPaymentPreview;
 }
 
-/** Qué opción llenó el monto: las del extracto o un valor escrito a mano. */
-type Choice = 'minimum' | 'total' | 'other';
-
 /**
  * Un pago por tarjeta, como el del extracto: primero el monto, la cuenta y la fecha; después el desglose
  * que calcula el servicio, y se guarda exactamente ese desglose (con su firma). Sólo presentación.
@@ -39,38 +37,23 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
   // Se crea al abrir: si el mismo pago llega dos veces, el servicio no lo registra otra vez.
   const [paymentId, setPaymentId] = useState(newPaymentId);
   const [amountText, setAmountText] = useState('');
-  const [choice, setChoice] = useState<Choice | null>(null);
+  const [choice, setChoice] = useState<PaymentChoice | null>(null);
   const [accountId, setAccountId] = useState(accounts.some((a) => a.id === card.paymentAccountId) ? card.paymentAccountId : '');
   const [paidOn, setPaidOn] = useState(today);
-  const [shortcuts, setShortcuts] = useState<{ minimum: string; total: string } | null>(null);
-  // Cuenta las veces que la tarjeta cambió con el formulario abierto: cada una pide de nuevo los valores de las opciones.
-  const [cardChanges, setCardChanges] = useState(0);
+  const { options, reload } = usePaymentOptions(api, card.id, paidOn);
   const [formError, setFormError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
   // Cada cálculo lleva un turno: si el monto, la cuenta o la fecha cambian antes de que llegue, se descarta.
   const latest = useRef(0);
   const amountRef = useRef<HTMLInputElement>(null);
+  const optionsRef = useRef<HTMLDivElement>(null);
   const backToForm = useRef(false);
   const errorId = useId();
   const { pending, error, setError, submit } = useSubmit((notice) => {
     setPaymentId(newPaymentId());
     onDone(notice ?? PAID);
   });
-
-  // Los valores dependen del día del pago: el mínimo y el total cambian con la fecha.
-  useEffect(() => {
-    let active = true;
-    setShortcuts(null);
-    if (!paidOn) return undefined;
-    api.paymentShortcuts(card.id, paidOn).then(
-      (r) => active && setShortcuts(r.ok ? { minimum: r.thisMonth, total: r.max } : null),
-      () => active && setShortcuts(null),
-    );
-    return () => {
-      active = false;
-    };
-  }, [api, card.id, paidOn, cardChanges]);
 
   // Al volver del desglose, se sigue escribiendo en el monto.
   useEffect(() => {
@@ -79,6 +62,13 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
       amountRef.current?.focus();
     }
   }, [review]);
+
+  // Si el motivo ya está junto a las opciones (una fecha que no se permite), no se repite abajo: se lleva allí.
+  const alreadySaid = formError !== null && options.state === 'failed' && options.error === formError;
+  useEffect(() => {
+    if (alreadySaid) optionsRef.current?.focus();
+  }, [alreadySaid]);
+  const amountError = alreadySaid ? null : formError;
 
   const preview = (input: CardPaymentPreviewInput) => api.previewCardPayment(card.id, input).catch(() => FAILED);
 
@@ -89,7 +79,7 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
     setFormError(null);
   }
 
-  function changeAmount(text: string, from: Choice) {
+  function changeAmount(text: string, from: PaymentChoice) {
     edited();
     setAmountText(text);
     setChoice(from);
@@ -110,6 +100,11 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
     amountRef.current?.focus();
   }
 
+  function retryOptions() {
+    optionsRef.current?.focus();
+    reload();
+  }
+
   async function handleContinue(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
@@ -126,6 +121,8 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
     setChecking(false);
     if (!result.ok) {
       setFormError(result.error);
+      // Lo ofrecido pudo quedar viejo (la tarjeta cambió en otra ventana): no puede contradecir el motivo del rechazo.
+      if (options.state !== 'failed') reload();
       return;
     }
     setReview({ input, preview: result.preview });
@@ -133,7 +130,7 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
 
   /** Si la tarjeta cambió, se muestra el desglose nuevo (con el aviso) en lugar del viejo. */
   async function recalculate(input: CardPaymentPreviewInput) {
-    setCardChanges((n) => n + 1);
+    reload();
     const result = await preview(input);
     if (result.ok) setReview({ input, preview: result.preview });
     else {
@@ -162,12 +159,14 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
     onCancel();
   }
 
-  if (review) return <Breakdown preview={review.preview} today={today} pending={pending} error={error} onConfirm={confirm} onBack={back} />;
+  if (review) {
+    // De lo que se va a registrar, no del formulario.
+    const account = accounts.find((a) => a.id === review.input.fromAccountId);
+    const date = formatDueDate(review.input.paidOn, today);
+    const origin = account ? `Desde ${account.name}, el ${date}` : `El ${date}`;
+    return <Breakdown preview={review.preview} origin={origin} today={today} pending={pending} error={error} onConfirm={confirm} onBack={back} />;
+  }
 
-  const minimum = shortcuts && BigInt(shortcuts.minimum) > 0n ? shortcuts.minimum : null;
-  const total = shortcuts && BigInt(shortcuts.total) > 0n ? shortcuts.total : null;
-  // Se ve elegida solo mientras el monto sea el suyo: al cambiar la fecha, el valor de la opción puede ser otro.
-  const isChosen = (option: Choice, amount: string) => choice === option && parseAmountInput(amountText) === amount;
   return (
     <form className={`${ui.card} ${form.form} ${styles.tall}`} onSubmit={handleContinue} noValidate aria-label={`Pagar tarjeta ${card.name}`}>
       <div className={styles.head}>
@@ -186,19 +185,20 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
           autoComplete="off"
           placeholder="$ 0"
           value={amountText}
-          aria-invalid={formError ? 'true' : undefined}
-          aria-describedby={formError ? errorId : undefined}
+          aria-invalid={amountError ? 'true' : undefined}
+          aria-describedby={amountError ? errorId : undefined}
           onChange={(e) => changeAmount(formatGroupedDigits(e.target.value), 'other')}
         />
-        {total && (
-          <div role="group" aria-label="Opciones de pago" className={`${ui.chips} ${styles.shortcuts}`}>
-            {minimum && <AmountChip label="Pago mínimo" amount={minimum} chosen={isChosen('minimum', minimum)} onPick={(text) => changeAmount(text, 'minimum')} />}
-            <AmountChip label="Pago total" amount={total} chosen={isChosen('total', total)} onPick={(text) => changeAmount(text, 'total')} />
-            <button type="button" className={`${ui.chip} ${styles.shortcut}`} aria-pressed={choice === 'other'} onClick={chooseOther}>
-              Otro valor
-            </button>
-          </div>
-        )}
+        <PaymentOptions
+          groupRef={optionsRef}
+          options={options}
+          card={card}
+          amountText={amountText}
+          choice={choice}
+          onPick={changeAmount}
+          onOther={chooseOther}
+          onRetry={retryOptions}
+        />
       </div>
       <ChipGroup label="Se pagó desde" options={accounts.map((a) => ({ value: a.id, label: a.name }))} value={accountId} onChange={changeAccount} />
       <div className={ui.field}>
@@ -207,9 +207,9 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
         </label>
         <input id="cpay-date" type="date" className={ui.input} max={today} value={paidOn} onChange={(e) => changeDate(e.target.value)} />
       </div>
-      {formError && (
+      {amountError && (
         <p id={errorId} role="alert" className={ui.alert}>
-          {formError}
+          {amountError}
         </p>
       )}
       <button type="submit" className={ui.button} disabled={checking}>
@@ -222,17 +222,10 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
   );
 }
 
-function AmountChip({ label, amount, chosen, onPick }: { label: string; amount: string; chosen: boolean; onPick: (text: string) => void }) {
-  return (
-    <button type="button" className={`${ui.chip} ${styles.shortcut}`} aria-pressed={chosen} onClick={() => onPick(formatGroupedDigits(amount))}>
-      <span>{label}</span>
-      <span className={styles.shortcutAmount}>{money(amount)}</span>
-    </button>
-  );
-}
-
-function Breakdown({ preview, today, pending, error, onConfirm, onBack }: {
+function Breakdown({ preview, origin, today, pending, error, onConfirm, onBack }: {
   preview: CardPaymentPreview;
+  /** Cuenta y fecha del pago. */
+  origin: string;
   today: string;
   pending: boolean;
   error: string | null;
@@ -240,6 +233,7 @@ function Breakdown({ preview, today, pending, error, onConfirm, onBack }: {
   onBack: () => void;
 }) {
   const titleId = useId();
+  const originId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   // Quien usa lector de pantalla oye primero el total del desglose.
   useEffect(() => heading.current?.focus(), []);
@@ -250,9 +244,14 @@ function Breakdown({ preview, today, pending, error, onConfirm, onBack }: {
   const advance = advanceLine(preview, today);
   return (
     <section className={`${ui.card} ${ui.stack} ${styles.tall}`} aria-labelledby={titleId}>
-      <h2 id={titleId} ref={heading} tabIndex={-1} className={styles.reviewTitle}>
-        Así se reparte tu pago de {money(preview.total)}
-      </h2>
+      <div className={styles.reviewHead}>
+        <h2 id={titleId} ref={heading} tabIndex={-1} className={styles.reviewTitle} aria-describedby={originId}>
+          Así se reparte tu pago de {money(preview.total)}
+        </h2>
+        <p id={originId} className={styles.next}>
+          {origin}
+        </p>
+      </div>
       {preview.fees.length + purchases.length > 0 && (
         <ul className={styles.previewList}>
           {preview.fees.map((f) => (

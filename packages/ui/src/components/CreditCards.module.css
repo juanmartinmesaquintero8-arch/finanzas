@@ -336,7 +336,24 @@
 
 /* Pagar tarjeta: opciones que llenan el monto, y el desglose. */
 .shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding-top: 4px;
+}
+
+.shortcut:disabled {
+  color: var(--muted);
+  cursor: progress;
+}
+
+/* La cifra que aún no llega: guarda su ancho para que nada salte. */
+.reserved {
+  visibility: hidden;
+}
+
+.retry {
+  align-self: flex-start;
 }
 
 .shortcut {
@@ -347,6 +364,13 @@
 .shortcutAmount {
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+}
+
+.reviewHead {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
 }
 
 .reviewTitle {

@@ -345,8 +345,11 @@ export interface CardPaymentPreview {
   signature: string;
 }
 
-/** Pago mínimo (`thisMonth`: lo vencido y lo del periodo) y pago total (`max`) al día del pago. */
-export type CardPaymentShortcuts = { ok: true; thisMonth: string; max: string } | { ok: false; error: string };
+/**
+ * Pago mínimo (`thisMonth`: lo vencido y lo del periodo) y pago total (`max`) al día del pago.
+ * `retry`: falló la lectura, no los datos del pago, así que sirve pedirlos de nuevo.
+ */
+export type CardPaymentShortcuts = { ok: true; thisMonth: string; max: string } | { ok: false; error: string; retry?: boolean };
 
 export type CardPaymentPreviewResult = { ok: true; preview: CardPaymentPreview } | { ok: false; error: string };
 

@@ -85,6 +85,13 @@ describe('atajos del formulario', () => {
     const { cardId } = await setup();
     expect(await s.cards.paymentShortcuts(cardId, '2026-04-16')).toEqual({ ok: false, error: 'La fecha del pago no puede ser futura.' });
   });
+
+  it('un fallo al leer dice que se puede reintentar; una fecha que no se permite no', async () => {
+    const { cardId } = await setup();
+    expect(await s.cards.paymentShortcuts(cardId, '2026-04-16')).not.toHaveProperty('retry');
+    db.close();
+    expect(await s.cards.paymentShortcuts(cardId, '2026-04-15')).toEqual({ ok: false, error: 'Ocurrió un error inesperado. Intenta de nuevo.', retry: true });
+  });
 });
 
 describe('desglose para la pantalla', () => {

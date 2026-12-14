@@ -281,11 +281,92 @@ describe('formulario «Pagar tarjeta»', () => {
     expect(pressed()).toEqual([]);
   });
 
-  it('en una fecha sin nada que se pueda pagar no ofrece opciones', async () => {
-    setup([card()], { paymentShortcuts: vi.fn().mockResolvedValue({ ok: false, error: 'La fecha del pago no puede ser futura.' }) });
-    await openForm();
-    await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'Opciones de pago' })).toBeNull());
-    expect(screen.queryByRole('button', { name: 'Otro valor' })).toBeNull();
+  describe('las opciones mientras llegan y cuando no se pueden dar', () => {
+    const options = () => screen.getByRole('group', { name: 'Opciones de pago' });
+    const BEFORE_LAST = 'La fecha del pago no puede ser anterior al último pago de esta tarjeta.';
+    const GENERAL = 'No pudimos calcular las opciones de pago.';
+    const good = { ok: true as const, thisMonth: '136000', max: '936000' };
+
+    it('mientras llegan: las tres ya ocupan su lugar, sin cifras que tocar, y se puede escribir otro valor', async () => {
+      let finish: (v: typeof good) => void = () => undefined;
+      setup([card()], { paymentShortcuts: vi.fn(() => new Promise<typeof good>((r) => (finish = r))) });
+      const amount = await openForm();
+      expect(options()).toHaveAttribute('aria-busy', 'true');
+      expect(screen.getByRole('button', { name: 'Pago mínimo' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Pago total' })).toBeDisabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: 'Otro valor' }));
+      expect(amount).toHaveFocus();
+      await act(async () => finish(good));
+      expect(options()).toHaveAttribute('aria-busy', 'false');
+      expect(chips().map((c) => c.textContent)).toEqual(['Pago mínimo$136.000', 'Pago total$936.000', 'Otro valor']);
+      expect(screen.getByRole('button', { name: 'Pago total $936.000' })).toBeEnabled();
+    });
+
+    it('fecha que no se permite: dice el motivo del servicio, deja escribir el monto y al corregir la fecha vuelven', async () => {
+      setup([card()], { paymentShortcuts: vi.fn(async (_id: string, paidOn: string) => (paidOn === TODAY ? good : { ok: false as const, error: BEFORE_LAST })) });
+      const amount = await openForm();
+      await screen.findByRole('button', { name: 'Pago total $936.000' });
+      const date = screen.getByLabelText('Fecha del pago');
+      fireEvent.change(date, { target: { value: '2026-11-01' } });
+      expect(await within(options()).findByRole('alert')).toHaveTextContent(BEFORE_LAST);
+      expect(within(options()).queryAllByRole('button')).toEqual([]);
+      await userEvent.type(amount, '50000');
+      expect(amount).toHaveValue('50.000');
+      expect(screen.getByRole('alert')).toHaveTextContent(BEFORE_LAST);
+      fireEvent.change(date, { target: { value: TODAY } });
+      expect(await screen.findByRole('button', { name: 'Pago total $936.000' })).toBeEnabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('si «Continuar» da el mismo motivo, no lo repite: lleva a donde ya está', async () => {
+      const refused = { ok: false as const, error: BEFORE_LAST };
+      const a = setup([card()], { paymentShortcuts: vi.fn().mockResolvedValue(refused), previewCardPayment: vi.fn().mockResolvedValue(refused) });
+      const amount = await openForm();
+      await screen.findByRole('alert');
+      await userEvent.type(amount, '50000');
+      await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+      await vi.waitFor(() => expect(options()).toHaveFocus());
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+      expect(amount).not.toHaveAttribute('aria-invalid');
+      expect(a.paymentShortcuts).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['el servicio no pudo leer', () => Promise.resolve({ ok: false as const, error: 'Ocurrió un error inesperado. Intenta de nuevo.', retry: true }), 'Ocurrió un error inesperado. Intenta de nuevo.'],
+      ['la llamada falla', () => Promise.reject(new Error('sin base')), GENERAL],
+    ])('%s: lo dice y «Reintentar» las vuelve a pedir sin perder el foco', async (_, fail, message) => {
+      const a = setup([card()], { paymentShortcuts: vi.fn().mockImplementationOnce(fail).mockResolvedValue(good) });
+      await openForm();
+      expect(await within(options()).findByRole('alert')).toHaveTextContent(message);
+      await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+      expect(await screen.findByRole('button', { name: 'Pago mínimo $136.000' })).toBeEnabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(options()).toHaveFocus();
+      expect(a.paymentShortcuts).toHaveBeenCalledTimes(2);
+    });
+
+    it('nada que pagar en esa fecha, o sin fecha: lo dice sin tono de error', async () => {
+      setup([card()], { paymentShortcuts: vi.fn().mockResolvedValue({ ok: true, thisMonth: '0', max: '0' }) });
+      await openForm();
+      expect(await within(options()).findByText('En esta fecha no hay nada que pagar.')).toBeInTheDocument();
+      expect(within(options()).queryAllByRole('button')).toEqual([]);
+      fireEvent.change(screen.getByLabelText('Fecha del pago'), { target: { value: '' } });
+      expect(within(options()).getByText('Elige la fecha del pago para ver las opciones.')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('si el servicio rechaza el monto, las opciones se piden otra vez: «Pago total» no ofrece un valor viejo junto al máximo nuevo', async () => {
+      const paymentShortcuts = vi.fn().mockResolvedValueOnce({ ok: true, thisMonth: '136000', max: '1200000' }).mockResolvedValue({ ok: true, thisMonth: '0', max: '900000' });
+      setup([card()], { paymentShortcuts, previewCardPayment: vi.fn().mockResolvedValue({ ok: false, error: 'El máximo que puedes pagar es $900.000.' }) });
+      await openForm();
+      await userEvent.click(await screen.findByRole('button', { name: 'Pago total $1.200.000' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+      expect(await screen.findByRole('button', { name: 'Pago total $900.000' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Pago total $1.200.000' })).toBeNull();
+      expect(screen.getByRole('alert')).toHaveTextContent('El máximo que puedes pagar es $900.000.');
+      expect(pressed()).toEqual([]);
+    });
   });
 
   it('un desglose que llega después de cambiar el monto se descarta: nunca se confirma un valor viejo', async () => {
@@ -301,6 +382,21 @@ describe('formulario «Pagar tarjeta»', () => {
     expect(screen.queryByRole('heading', { name: /^Así se reparte/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Continuar' })).toBeEnabled();
     expect(a.payCard).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['la fecha', () => fireEvent.change(screen.getByLabelText('Fecha del pago'), { target: { value: '2026-11-01' } }), { amount: '136000', paidOn: '2026-11-01', fromAccountId: 'nu' }],
+    ['la cuenta', () => fireEvent.click(screen.getByRole('radio', { name: 'Bancolombia' })), { amount: '136000', paidOn: TODAY, fromAccountId: 'bc' }],
+  ])('un desglose que llega después de cambiar %s se descarta, y el siguiente se pide con lo nuevo', async (_, change, input) => {
+    let finish: (v: { ok: true; preview: CardPaymentPreview }) => void = () => undefined;
+    const a = setup([card()], { previewCardPayment: vi.fn(() => new Promise<{ ok: true; preview: CardPaymentPreview }>((r) => (finish = r))) });
+    await userEvent.type(await openForm(), '136000');
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    change();
+    await act(async () => finish({ ok: true, preview: preview() }));
+    expect(screen.queryByRole('heading', { name: /^Así se reparte/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    expect(a.previewCardPayment).toHaveBeenLastCalledWith('c1', input);
   });
 
   it('el aviso de un monto rechazado se quita al elegir otro', async () => {
@@ -387,6 +483,7 @@ describe('desglose antes de confirmar', () => {
   it('pago exacto: el reparto por manejo y por compra, sin adelanto', async () => {
     setup();
     expect(await review('136000')).toHaveTextContent('Así se reparte tu pago de $136.000');
+    expect(screen.getByText('Desde Nu, el 8 nov')).toBeInTheDocument();
     expect(screen.getByText(line('Manejo octubre 2026: $18.000'))).toBeInTheDocument();
     expect(screen.getByText(line('Nevera: $100.000 de capital y $18.000 de intereses'))).toBeInTheDocument();
     expect(screen.queryByText(/adelanto/)).toBeNull();
@@ -485,7 +582,7 @@ describe('desglose antes de confirmar', () => {
     const changed = preview({ fees: [], purchases: [purchaseLine({ interest: '20000', capital: '116000' })], signature: 'firma-nueva' });
     const previewCardPayment = vi.fn().mockResolvedValueOnce({ ok: true, preview: preview() }).mockResolvedValueOnce({ ok: true, preview: changed });
     const payCard = vi.fn().mockResolvedValueOnce({ ok: false, error: CARD_CHANGED }).mockResolvedValue({ ok: true });
-    setup([card()], { previewCardPayment, payCard });
+    const a = setup([card()], { previewCardPayment, payCard });
     await review('136000');
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
     expect(await screen.findByText(line('Nevera: $116.000 de capital y $20.000 de intereses'))).toBeInTheDocument();
@@ -493,6 +590,8 @@ describe('desglose antes de confirmar', () => {
     expect(previewCardPayment).toHaveBeenLastCalledWith('c1', { amount: '136000', paidOn: TODAY, fromAccountId: 'nu' });
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
     expect(payCard).toHaveBeenLastCalledWith('c1', expect.objectContaining({ expected: 'firma-nueva' }));
+    const [first, second] = paidIds(a);
+    expect(second).toBe(first);
   });
 
   it('si la tarjeta cambió y se toca «Corregir», las opciones traen los valores nuevos y el aviso viejo no vuelve', async () => {
@@ -544,7 +643,9 @@ describe('desglose antes de confirmar', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Bancolombia' }));
     fireEvent.change(screen.getByLabelText('Fecha del pago'), { target: { value: '2026-11-05' } });
     await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
-    await screen.findByRole('heading', { name: 'Así se reparte tu pago de $336.000' });
+    const heading = await screen.findByRole('heading', { name: 'Así se reparte tu pago de $336.000' });
+    expect(screen.getByText('Desde Bancolombia, el 5 nov')).toBeInTheDocument();
+    expect(heading).toHaveAccessibleDescription('Desde Bancolombia, el 5 nov');
     const shown = { amount: '336000', paidOn: '2026-11-05', fromAccountId: 'bc' };
     expect(a.previewCardPayment).toHaveBeenCalledExactlyOnceWith('c1', shown);
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
