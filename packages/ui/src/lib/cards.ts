@@ -221,7 +221,8 @@ export function purchaseSummary(p: PurchasePreview, today: string): string {
     const at = (i: InstallmentView) => `${money(i.capital)} el ${on(i)}`;
     const first = p.installments[0]!;
     const last = p.installments[p.installments.length - 1]!;
-    const totals = `Intereses por pagar: ${money(p.totalInterest)}. Total por pagar: ${money(p.totalToPay)}.${settled}`;
+    const interest = BigInt(p.totalInterest) > 0n ? `Intereses por pagar: ${money(p.totalInterest)}. ` : '';
+    const totals = `${interest}Total por pagar: ${money(p.totalToPay)}.${settled}`;
     if (p.remainingCount === 1) return `Te falta 1 de ${p.totalCount} cuotas: ${at(first)}. ${totals}`;
     return `Te faltan ${p.remainingCount} de ${p.totalCount} cuotas. La próxima: ${at(first)}. La última: ${at(last)}. ${totals}`;
   }

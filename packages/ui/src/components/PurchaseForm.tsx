@@ -70,7 +70,8 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
     setChecking(false);
   }, [draft]);
 
-  // Se calcula de la tarjeta de ahora, como al guardar: lo que se confirma y lo que se guarda son lo mismo.
+  // Se calcula de la tarjeta que tiene esta ventana, que se pone al día con cada cambio hecho en ella. Al guardar se lee
+  // la de la base: si otra ventana cambió la tasa, la compra se guarda con la nueva.
   const previewed = useMemo(() => (confirming && card ? api.previewPurchase(card, confirming.input, purchase) : null), [api, card, confirming, purchase]);
 
   // Si la tarjeta cambió y ya no se puede calcular, no hay qué confirmar: se vuelve al formulario con el motivo.
@@ -246,7 +247,7 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
     return (
       <form className={`${ui.card} ${form.form} ${styles.tall}`} onSubmit={handleLockedSubmit} noValidate>
         <p className={styles.help}>
-          Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría. El monto, las cuotas, las fechas y la comisión{savedCommission && ` de ${formatMoneyCompact(savedCommission)}`} quedan como están.
+          Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría. {savedCommission ? `El monto, las cuotas, las fechas y la comisión de ${formatMoneyCompact(savedCommission)}` : 'El monto, las cuotas y las fechas'} quedan como están.
         </p>
         {textFields}
         {categoryField}

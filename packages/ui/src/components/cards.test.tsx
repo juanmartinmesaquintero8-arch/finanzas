@@ -176,8 +176,8 @@ describe('textos de fechas y resumen', () => {
     ['dos cuotas distintas', preview([50001, 50000]), 'Vas a pagar 2 cuotas: la primera de $50.001 el 15 dic y la última de $50.000 el 15 ene 2027. Total a pagar: $100.001.'],
     ['faltan dos', preview(equal(2, 100000), { totalCount: 12, interest: 6000 }), 'Te faltan 2 de 12 cuotas. La próxima: $100.000 el 15 dic. La última: $100.000 el 15 ene 2027. Intereses por pagar: $6.000. Total por pagar: $206.000.'],
     ['falta una', preview([100000], { totalCount: 12, interest: 2000 }), 'Te falta 1 de 12 cuotas: $100.000 el 15 dic. Intereses por pagar: $2.000. Total por pagar: $102.000.'],
-    ['faltan dos, con la comisión ya pagada', preview(equal(2, 125000), { totalCount: 8, settled: 5000 }), 'Te faltan 2 de 8 cuotas. La próxima: $125.000 el 15 dic. La última: $125.000 el 15 ene 2027. Intereses por pagar: $0. Total por pagar: $250.000. La comisión de $5.000 se da por pagada.'],
-    ['falta una, con la comisión ya pagada', preview([125000], { totalCount: 8, settled: 7500 }), 'Te falta 1 de 8 cuotas: $125.000 el 15 dic. Intereses por pagar: $0. Total por pagar: $125.000. La comisión de $7.500 se da por pagada.'],
+    ['faltan dos, con la comisión ya pagada', preview(equal(2, 125000), { totalCount: 8, settled: 5000 }), 'Te faltan 2 de 8 cuotas. La próxima: $125.000 el 15 dic. La última: $125.000 el 15 ene 2027. Total por pagar: $250.000. La comisión de $5.000 se da por pagada.'],
+    ['falta una, con la comisión ya pagada', preview([125000], { totalCount: 8, settled: 7500 }), 'Te falta 1 de 8 cuotas: $125.000 el 15 dic. Total por pagar: $125.000. La comisión de $7.500 se da por pagada.'],
     ['no falta ninguna, con la comisión ya pagada', preview([], { totalCount: 8, settled: 5000 }), 'Ya tienes pagadas las 8 cuotas. No queda nada por pagar. La comisión de $5.000 se da por pagada.'],
     ['no falta ninguna', preview([], { totalCount: 12 }), 'Ya tienes pagadas las 12 cuotas. No queda nada por pagar.'],
   ])('%s: solo capital en cada cuota, y lo demás aparte', (_, p, text) => {
@@ -410,7 +410,7 @@ describe('PurchaseForm', () => {
     const { a } = setup({}, { purchase: purchase() });
     expect(screen.queryByLabelText('Monto')).toBeNull();
     expect(screen.queryByLabelText('Primera cuota')).toBeNull();
-    expect(screen.getByText('Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría. El monto, las cuotas, las fechas y la comisión quedan como están.')).toBeInTheDocument();
+    expect(screen.getByText('Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría. El monto, las cuotas y las fechas quedan como están.')).toBeInTheDocument();
     await userEvent.clear(screen.getByLabelText('Qué compraste'));
     await userEvent.type(screen.getByLabelText('Qué compraste'), 'Nevera nueva');
     await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
