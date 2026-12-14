@@ -285,6 +285,34 @@ describe('la pantalla sabe qué compras ya no cambian', () => {
     const byName = Object.fromEntries((await s.cards.list())[0]!.purchases.map((p) => [p.description, p.locked]));
     expect(byName).toEqual({ 'Avance a cuenta': true, Después: false });
   });
+
+  it('un pago de la versión anterior que solo abonó plata de más también la bloquea', async () => {
+    expect(await s.cards.addPurchase(advance({ commission: undefined }))).toEqual({ ok: true });
+    const purchaseId = (await stored()).id;
+    expect(await locked()).toBe(false);
+    await db.put('cardPayments', {
+      id: 'viejo-1',
+      cardId,
+      seq: 1,
+      paidOn: '2026-11-03T00:00:00.000Z',
+      fromAccountId: accountId,
+      total: '200000',
+      currency: 'COP',
+      extraMode: 'SHORTEN',
+      allocations: [{ kind: 'EXTRA', purchaseId, capital: '200000' }],
+      transactionIds: [],
+    });
+    expect(await locked()).toBe(true);
+    expect(await s.cards.updatePurchase(purchaseId, advance({ amount: '900000', commission: undefined }))).toEqual({ ok: false, error: LOCKED });
+  });
+
+  it('un pago que solo cubre el manejo no bloquea ninguna compra', async () => {
+    const visaId = await cardWithFee();
+    const visa = async () => (await s.cards.list()).find((c) => c.id === visaId)!;
+    expect(await s.cards.payCard(visaId, pay({ amount: '18000' }))).toEqual({ ok: true });
+    expect((await db.getAll('cardPayments')).flatMap((p) => p.allocations.map((a) => a.kind))).toEqual(['FEE']);
+    expect((await visa()).purchases.map((p) => [p.description, p.locked])).toEqual([['Nevera', false], ['Sofá', false]]);
+  });
 });
 
 describe('sistema anterior de pago', () => {
