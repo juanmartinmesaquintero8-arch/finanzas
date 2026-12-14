@@ -200,10 +200,11 @@ function byPendingFirst(a: PurchaseView, b: PurchaseView): number {
   return (a.next?.dueDate ?? a.firstDueDate).localeCompare(b.next?.dueDate ?? b.firstDueDate);
 }
 
-/** Interés ya fijado que falta de una compra: el que está en lo debido más el que aún no se factura. */
-function interestOwedOf(balance: PurchaseBalance, due: readonly DueItem[]): Money {
-  const billed = due.filter((i) => i.kind === 'INTEREST' && i.purchaseId === balance.purchase.id).map((i) => i.amount);
-  return Money.sum([...billed, balance.unbilledInterest], CURRENCY);
+/** Interés ya facturado que falta, por id de compra. Recorre lo debido una sola vez para toda la tarjeta. */
+function billedInterest(due: readonly DueItem[]): Map<string, bigint> {
+  const byPurchase = new Map<string, bigint>();
+  for (const i of due) if (i.kind === 'INTEREST' && i.purchaseId) byPurchase.set(i.purchaseId, (byPurchase.get(i.purchaseId) ?? 0n) + i.amount.amount);
+  return byPurchase;
 }
 
 /**
@@ -211,7 +212,7 @@ function interestOwedOf(balance: PurchaseBalance, due: readonly DueItem[]): Mone
  * La próxima cuota es la primera con capital por pagar, y las anteriores a ella cuentan como pagadas: el interés
  * que aún puedan deber se cobra aparte, en el extracto.
  */
-function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, due: readonly DueItem[]): PurchaseView {
+function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, interestBilled: bigint): PurchaseView {
   if (!balance) {
     return { ...purchaseFields(p), paidCount: p.paidInstallments, installmentCount: p.installments, next: null, commissionOwed: '0', interestOwed: '0' };
   }
@@ -232,7 +233,7 @@ function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, d
         }
       : null,
     commissionOwed: balance.commissionOwed.amount.toString(),
-    interestOwed: interestOwedOf(balance, due).amount.toString(),
+    interestOwed: (interestBilled + balance.unbilledInterest.amount).toString(),
   };
 }
 
@@ -355,7 +356,8 @@ export class CardService {
     const last = ownPayments[ownPayments.length - 1];
     const snapshot = cardSnapshot(card, own, ownPayments, today);
     const balances = new Map(snapshot.balances.map((b) => [b.purchase.id, b]));
-    const views = own.map((p) => toPurchaseView(p, balances.get(p.id), snapshot.due)).sort(byPendingFirst);
+    const interest = billedInterest(snapshot.due);
+    const views = own.map((p) => toPurchaseView(p, balances.get(p.id), interest.get(p.id) ?? 0n)).sort(byPendingFirst);
     const overdue = snapshot.due.filter((i) => i.overdue);
     const statement = cardStatement(card, own, ownPayments, today, CURRENCY, snapshot);
     const payable = statement.totalPayment.isPositive(); // El pago total del extracto es `maxPayment`.

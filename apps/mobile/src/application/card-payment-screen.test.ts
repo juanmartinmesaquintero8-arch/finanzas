@@ -171,6 +171,18 @@ describe('la lista con pagos nuevos', () => {
     expect((await cardView()).purchases[0]).toMatchObject({ next: null, interestOwed: '0', commissionOwed: '0' });
   });
 
+  it('con varias compras, cada una trae solo su propio interés ya fijado, facturado o no', async () => {
+    const { cardId } = await setup();
+    await addSofa(cardId);
+    now = new Date('2026-03-10T15:00:00Z');
+    expect(await s.cards.addPurchase({ cardId, description: 'Silla', amount: '300000', installments: 3, purchaseDate: '2026-03-05', firstDueDate: '2026-04-15' })).toEqual({ ok: true });
+    expect(await s.cards.addPurchase({ cardId, description: 'Mesa', amount: '500000', installments: 5, purchaseDate: '2026-03-05', firstDueDate: '2026-06-15' })).toEqual({ ok: true });
+    now = MAY_10;
+    const interest = Object.fromEntries((await cardView()).purchases.map((p) => [p.description, p.interestOwed]));
+    // Nevera 24.000 + 22.000 y Silla 6.000 + 4.000 (cuotas 1 y 2); Mesa 10.000, aún sin facturar; Sofá no cobra intereses.
+    expect(interest).toEqual({ Nevera: '46000', Silla: '10000', Mesa: '10000', Sofá: '0' });
+  });
+
   it('un pago viejo que terminaba antes sigue reduciendo las cuotas que se ven', async () => {
     const { cardId, purchaseId } = await setup();
     await db.put('cardPayments', {
