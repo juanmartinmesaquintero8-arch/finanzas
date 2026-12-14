@@ -437,11 +437,11 @@ describe('desglose antes de confirmar', () => {
       purchaseLine({ purchaseId: 'e', description: 'Cargos', interest: '1200', commission: '3000' }),
       purchaseLine({ purchaseId: 'f', description: 'Solo capital', capital: '40000', paidOff: true }),
       purchaseLine({ purchaseId: 'g', description: 'Adelantada', advanceCapital: '70000' }),
-      purchaseLine({ purchaseId: 'h', description: 'Adelantada del todo', advanceCapital: '30000', paidOff: true }),
+      purchaseLine({ purchaseId: 'h', description: 'Pagada y con cargos', capital: '1000000', interest: '20000', commission: '5000', paidOff: true }),
     ];
-    setup([card()], shows(preview({ fees: [], purchases, advance: '100000', advanceDueDates: ['2026-12-15'] })));
-    await review('427400');
-    // La que solo recibe adelanto no repite su parte: ya está en la línea del adelanto.
+    setup([card()], shows(preview({ fees: [], purchases, advance: '70000', advanceDueDates: ['2026-12-15'] })));
+    await review('1422400');
+    // La que solo recibe adelanto y sigue debiendo no repite su parte: ya está en la línea del adelanto.
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'Todo: $125.000 de capital, $24.000 de intereses y $5.000 de comisión',
       'Sin interés: $125.000 de capital y $5.000 de comisión',
@@ -449,9 +449,9 @@ describe('desglose antes de confirmar', () => {
       'Solo interés: $1.200 de intereses. Solo interés queda pagada.',
       'Cargos: $1.200 de intereses y $3.000 de comisión',
       'Solo capital: $40.000 de capital. Solo capital queda pagada.',
-      'Adelantada del todo queda pagada con el adelanto.',
+      'Pagada y con cargos: $1.000.000 de capital, $20.000 de intereses y $5.000 de comisión. Pagada y con cargos queda pagada.',
     ]);
-    expect(screen.getByText('$100.000 quedan como adelanto del pago del 15 dic')).toBeInTheDocument();
+    expect(screen.getByText('$70.000 quedan como adelanto del pago del 15 dic')).toBeInTheDocument();
   });
 
   it('un pago que es solo adelanto muestra su línea y ninguna lista vacía', async () => {

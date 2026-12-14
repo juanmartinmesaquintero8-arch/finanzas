@@ -207,28 +207,23 @@ describe('paymentPreview', () => {
 
   it('380.000 el 1 dic: 5.000 de comisión, 125.000 de capital y 250.000 de adelanto del 18 ene y 18 feb', () => {
     const pv = paymentPreview(nu(), [avance()], [], d('2026-12-01'), cop(380_000));
-    expect(pv.purchases).toEqual([{ purchaseId: 'av', commission: cop(5_000), interest: cop(0), capital: cop(125_000), advanceCapital: cop(250_000) }]);
-    expect(pv.advance.amount).toBe(250_000n);
-    expect(pv.advanceDueDates).toEqual([d('2027-01-18'), d('2027-02-18')]);
+    expect(pv.purchases).toEqual([{ purchaseId: 'av', commission: cop(5_000), interest: cop(0), capital: cop(125_000), advanceCapital: cop(250_000), advanceDueDates: [d('2027-01-18'), d('2027-02-18')] }]);
     expect(shown(pv)).toBe(380_000n);
   });
 
   it('sin plata de más no hay adelanto; el manejo va aparte', () => {
     const pv = paymentPreview(feeCard, [p1, p2], [], on, cop(100_000));
-    expect(pv.advance.amount).toBe(0n);
-    expect(pv.advanceDueDates).toEqual([]);
     expect(pv.fees.map((f) => [f.month, f.amount.amount])).toEqual([['2026-01', 26_000n]]);
-    expect(pv.purchases.map((p) => [p.purchaseId, p.commission.amount, p.interest.amount, p.capital.amount, p.advanceCapital.amount])).toEqual([
-      ['p1', 0n, 24_000n, 32_000n, 0n],
-      ['p2', 0n, 18_000n, 0n, 0n],
+    expect(pv.purchases.map((p) => [p.purchaseId, p.commission.amount, p.interest.amount, p.capital.amount, p.advanceCapital.amount, p.advanceDueDates])).toEqual([
+      ['p1', 0n, 24_000n, 32_000n, 0n, []],
+      ['p2', 0n, 18_000n, 0n, 0n, []],
     ]);
     expect(shown(pv)).toBe(100_000n);
   });
 
   it('avance con comisión aún no facturada: la comisión sale en su línea y todo suma el pago', () => {
     const pv = paymentPreview(nu(), [avance()], [], d('2026-11-10'), cop(5_000 + 40_000));
-    expect(pv.purchases).toEqual([{ purchaseId: 'av', commission: cop(5_000), interest: cop(0), capital: cop(0), advanceCapital: cop(40_000) }]);
-    expect(pv.advanceDueDates).toEqual([d('2026-12-18')]);
+    expect(pv.purchases).toEqual([{ purchaseId: 'av', commission: cop(5_000), interest: cop(0), capital: cop(0), advanceCapital: cop(40_000), advanceDueDates: [d('2026-12-18')] }]);
     expect(shown(pv)).toBe(45_000n);
   });
 
@@ -237,26 +232,31 @@ describe('paymentPreview', () => {
     const av = avance({ monthlyRatePpm: 20_000 });
     const pays = payWith(nu(), [av], '2026-12-01', 400_000);
     const only = paymentPreview(nu(), [av], pays, d('2027-01-05'), cop(12_500));
-    expect(only.purchases).toEqual([{ purchaseId: 'av', commission: cop(0), interest: cop(12_500), capital: cop(0), advanceCapital: cop(0) }]);
-    expect(only.advance.amount).toBe(0n);
-    expect(only.advanceDueDates).toEqual([]);
+    expect(only.purchases).toEqual([{ purchaseId: 'av', commission: cop(0), interest: cop(12_500), capital: cop(0), advanceCapital: cop(0), advanceDueDates: [] }]);
     const more = paymentPreview(nu(), [av], pays, d('2027-01-05'), cop(62_500));
-    expect(more.purchases).toEqual([{ purchaseId: 'av', commission: cop(0), interest: cop(12_500), capital: cop(0), advanceCapital: cop(50_000) }]);
-    expect(more.advanceDueDates).toEqual([d('2027-03-18')]);
+    expect(more.purchases).toEqual([{ purchaseId: 'av', commission: cop(0), interest: cop(12_500), capital: cop(0), advanceCapital: cop(50_000), advanceDueDates: [d('2027-03-18')] }]);
     expect(shown(more)).toBe(62_500n);
   });
 
   it('cuota con el interés ya fijado y aún no facturada: el interés va a intereses y el capital es adelanto', () => {
     const pv = paymentPreview(nu({ cutDay: undefined }), [avance({ monthlyRatePpm: 20_000 })], [], d('2026-11-04'), cop(35_000));
-    expect(pv.purchases).toEqual([{ purchaseId: 'av', commission: cop(5_000), interest: cop(20_000), capital: cop(0), advanceCapital: cop(10_000) }]);
-    expect(pv.advanceDueDates).toEqual([d('2026-12-18')]);
+    expect(pv.purchases).toEqual([{ purchaseId: 'av', commission: cop(5_000), interest: cop(20_000), capital: cop(0), advanceCapital: cop(10_000), advanceDueDates: [d('2026-12-18')] }]);
+  });
+
+  it('con dos compras, cada una trae solo las fechas de las cuotas que se le adelantan', () => {
+    const corta = avance({ id: 'corta', amount: cop(200_000), installments: 2, commission: cop(0) });
+    // Lo debido el 1 dic: 5.000 + 125.000 + 100.000. De más: 225.000 pagan enero de las dos y 60.000 van a febrero.
+    const pv = paymentPreview(nu(), [avance(), corta], [], d('2026-12-01'), cop(230_000 + 225_000 + 60_000));
+    expect(pv.purchases.map((p) => [p.purchaseId, p.advanceCapital.amount, p.advanceDueDates]).sort()).toEqual([
+      ['av', 185_000n, [d('2027-01-18'), d('2027-02-18')]],
+      ['corta', 100_000n, [d('2027-01-18')]],
+    ]);
   });
 
   it('pagar el máximo: todo cuadra y nada queda por pagar', () => {
     const all = maxPayment(card(), [p1], [], on);
     const pv = paymentPreview(card(), [p1], [], on, all);
     expect(pv.purchases.map((p) => [p.purchaseId, p.interest.amount, p.capital.amount, p.advanceCapital.amount])).toEqual([['p1', 46_000n, 200_000n, 1_000_000n]]);
-    expect(pv.advance.amount).toBe(1_000_000n);
     expect(shown(pv)).toBe(all.amount);
   });
 });

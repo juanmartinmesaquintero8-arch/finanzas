@@ -63,6 +63,7 @@ import {
 } from '@finanzas/ui';
 import { LegacyLockedError } from '@/data/idb-ledger-store';
 import { latestFeeMonths } from './card-payment-id';
+import { paymentLines } from './card-payment-lines';
 import { INT64_MAX, MAX_CARD_ID, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_TEXT } from './limits';
 import { AppError, CURRENCY, assertTextLength, isoDay, notFound, parseDay, parseMoney, toMessage, writeAction, type ServiceContext } from './support';
 
@@ -710,23 +711,11 @@ export class CardService {
       const names = new Map(purchases.map((p) => [p.id, p.description]));
       const { due, balances } = snapshot;
       const overdue = due.filter((i) => i.overdue).reduce((sum, i) => sum + i.amount.amount, 0n);
-      const owed = owedByPurchase(due, balances);
       const view: CardPaymentPreview = {
         total: amount.amount.toString(),
         max: maxPayment(card, purchases, payments, paidOn, CURRENCY, snapshot).amount.toString(),
         fees: preview.fees.map((f) => ({ month: f.month, amount: f.amount.amount.toString() })),
-        purchases: preview.purchases.map((p) => ({
-          purchaseId: p.purchaseId,
-          description: names.get(p.purchaseId) ?? '',
-          commission: p.commission.amount.toString(),
-          interest: p.interest.amount.toString(),
-          capital: p.capital.amount.toString(),
-          advanceCapital: p.advanceCapital.amount.toString(),
-          // Pagada solo si no le queda nada: ni capital, ni interés ya fijado, ni comisión.
-          paidOff: p.commission.add(p.interest).add(p.capital).add(p.advanceCapital).amount === owed.get(p.purchaseId),
-        })),
-        advance: preview.advance.amount.toString(),
-        advanceDueDates: preview.advanceDueDates.map(isoDay),
+        ...paymentLines(preview.purchases, owedByPurchase(due, balances), names),
         // Lo vencido se reparte antes que todo lo demás: lo que el pago no alcanza a cubrir sigue vencido.
         pending: (overdue > amount.amount ? overdue - amount.amount : 0n).toString(),
         dueSoon: dueSoonAfter(due, amount.amount > overdue ? amount.amount - overdue : 0n),

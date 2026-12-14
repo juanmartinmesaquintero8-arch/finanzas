@@ -58,7 +58,7 @@ describe('cardStatement', () => {
   it('sin corte: compra 3 nov, adelanto el 4 nov; el 20 nov el resumen muestra el adelanto aplicado', () => {
     const c = nu({ cutDay: undefined });
     const pays = pay(c, [avance()], '2026-11-04', 130_000);
-    expect(paymentPreview(c, [avance()], [], d('2026-11-04'), cop(130_000)).advanceDueDates).toEqual([d('2026-12-18')]);
+    expect(paymentPreview(c, [avance()], [], d('2026-11-04'), cop(130_000)).purchases[0]!.advanceDueDates).toEqual([d('2026-12-18')]);
     const s = cardStatement(c, [avance()], pays, d('2026-11-20'));
     expect(s.dueDate).toEqual(d('2026-12-18'));
     expect(amounts(s)).toEqual([125_000n, 0n, 0n, 0n, 125_000n, 0n, 875_000n]);

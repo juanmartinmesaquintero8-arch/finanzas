@@ -216,8 +216,8 @@ function inWords(parts: readonly string[]): string {
 }
 
 /**
- * La línea de una compra en el desglose, solo con las partes que recibe. El adelanto no se repite aquí:
- * va en `advanceLine`, y así lo que se lee suma el pago. null si la compra solo recibe adelanto y sigue debiendo.
+ * La línea de una compra en el desglose, solo con las partes que recibe. Si sigue debiendo, su adelanto no se repite
+ * aquí: va en `advanceLine`, y así lo que se lee suma el pago. null si la compra solo recibe adelanto y sigue debiendo.
  */
 export function purchaseSplit(p: CardPaymentPreview['purchases'][number]): { label: string; text: string } | null {
   const parts = [
@@ -225,12 +225,12 @@ export function purchaseSplit(p: CardPaymentPreview['purchases'][number]): { lab
     { amount: p.interest, of: 'de intereses' },
     { amount: p.commission, of: 'de comisión' },
   ].filter((part) => BigInt(part.amount) > 0n);
-  if (parts.length === 0) return p.paidOff ? { label: p.description, text: 'queda pagada con el adelanto.' } : null;
+  if (parts.length === 0) return null;
   const split = inWords(parts.map((part) => `${money(part.amount)} ${part.of}`));
   return { label: `${p.description}:`, text: p.paidOff ? `${split}. ${p.description} queda pagada.` : split };
 }
 
-/** A dónde va la plata de más, en una línea; null si no hay. */
+/** El adelanto de las compras que siguen debiendo, en una línea; null si no hay. */
 export function advanceLine(p: CardPaymentPreview, today: string): string | null {
   const first = p.advanceDueDates[0];
   if (BigInt(p.advance) <= 0n || first === undefined) return null;

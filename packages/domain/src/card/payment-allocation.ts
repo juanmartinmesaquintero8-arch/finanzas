@@ -93,12 +93,11 @@ export function allocatePayment(due: readonly DueItem[], amount: Money, options:
 export interface PaymentPreview {
   allocations: Allocation[];
   fees: { month: YearMonth; amount: Money }[];
-  /** Por compra: `capital` es el de lo debido y `advanceCapital` el que adelanta cuotas aún no debidas. */
-  purchases: { purchaseId: string; commission: Money; interest: Money; capital: Money; advanceCapital: Money }[];
-  /** Capital de cuotas que aún no están en lo debido. */
-  advance: Money;
-  /** Vencimientos de las cuotas adelantadas, sin repetir y en orden. */
-  advanceDueDates: Date[];
+  /**
+   * Por compra: `capital` es el de lo debido, `advanceCapital` el que adelanta cuotas aún no debidas y
+   * `advanceDueDates` los vencimientos de esas cuotas, en orden.
+   */
+  purchases: { purchaseId: string; commission: Money; interest: Money; capital: Money; advanceCapital: Money; advanceDueDates: Date[] }[];
 }
 
 /**
@@ -127,12 +126,11 @@ export function paymentPreview(
   const entry = (purchaseId: string) => {
     let e = byPurchase.get(purchaseId);
     if (!e) {
-      e = { purchaseId, commission: zero, interest: zero, capital: zero, advanceCapital: zero };
+      e = { purchaseId, commission: zero, interest: zero, capital: zero, advanceCapital: zero, advanceDueDates: [] };
       byPurchase.set(purchaseId, e);
     }
     return e;
   };
-  const advanceDates = new Map<number, Date>();
   for (const a of allocations) {
     if (a.kind === 'FEE') fees.push({ month: a.month, amount: a.amount });
     else if (a.kind === 'COMMISSION') entry(a.purchaseId).commission = entry(a.purchaseId).commission.add(a.amount);
@@ -142,18 +140,10 @@ export function paymentPreview(
       e.interest = e.interest.add(a.interest);
       if (a.capital.isPositive() && !dueCapital.has(key)) {
         e.advanceCapital = e.advanceCapital.add(a.capital);
-        const date = dueDates.get(key)!;
-        advanceDates.set(date.getTime(), date);
+        e.advanceDueDates.push(dueDates.get(key)!);
       } else e.capital = e.capital.add(a.capital);
     }
   }
 
-  const list = [...byPurchase.values()];
-  return {
-    allocations,
-    fees,
-    purchases: list,
-    advance: Money.sum(list.map((p) => p.advanceCapital), currency),
-    advanceDueDates: [...advanceDates.entries()].sort(([x], [y]) => x - y).map(([, date]) => date),
-  };
+  return { allocations, fees, purchases: [...byPurchase.values()] };
 }

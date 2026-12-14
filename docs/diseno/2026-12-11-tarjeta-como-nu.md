@@ -119,7 +119,8 @@ Pago total              $…          lo más que se puede pagar hoy (maxPayment
     de esa cuota. Solo ocurre cuando esa cuota vence después de la próxima fecha de pago, que en la práctica son las
     tarjetas sin día de corte. "Pago total" incluye ese interés.
   - El resumen muestra "Adelanto aplicado −$…" en el mes en que se descuenta, y el desglose del pago dice en una
-    línea "$… quedan como adelanto del pago del 18 ene".
+    línea "$… quedan como adelanto del pago del 18 ene". Esa línea cuenta solo las compras que siguen debiendo; la que
+    queda pagada muestra todo su capital en su propia línea y "… queda pagada".
 - Pagar más que el pago total sigue sin permitirse (la app no maneja saldo a favor).
 - Los pagos ya guardados con "bajar la cuota" o con otra compra elegida se siguen respetando tal como quedaron.
 
