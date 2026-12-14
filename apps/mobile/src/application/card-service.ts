@@ -12,7 +12,6 @@ import {
   cardSnapshot,
   cardStatement,
   commissionOwed,
-  purchaseSchedule,
   type Allocation,
   type DueItem,
   type PurchaseBalance,
@@ -192,45 +191,59 @@ function byName(a: CreditCard, b: CreditCard): number {
   return a.name.localeCompare(b.name, 'es');
 }
 
+/** ¿Queda algo por pagar de la compra: capital, comisión o interés ya fijado? */
+const stillOwes = (p: PurchaseView): boolean => p.next !== null || p.commissionOwed !== '0' || p.interestOwed !== '0';
+
 /** Primero lo que aún se debe, por la próxima fecha; después lo ya terminado. */
 function byPendingFirst(a: PurchaseView, b: PurchaseView): number {
-  if (!!a.next !== !!b.next) return a.next ? -1 : 1;
+  if (stillOwes(a) !== stillOwes(b)) return stillOwes(a) ? -1 : 1;
   return (a.next?.dueDate ?? a.firstDueDate).localeCompare(b.next?.dueDate ?? b.firstDueDate);
 }
 
-const isOpen = (p: CardPurchase): boolean => !p.isClosed && p.paidInstallments < p.installments;
-
-/**
- * Vista de una compra. Sin pagos únicos en la tarjeta, la cuota sale del plan como siempre; con pagos únicos,
- * del estado calculado con esos pagos (parciales y de más) al día de hoy.
- */
-function toPurchaseView(p: CardPurchase, card: CreditCard, payments: readonly CardPayment[], today: Date): PurchaseView {
-  if (payments.length === 0 || p.isClosed) {
-    const next = isOpen(p) ? buildInstallmentPlan(p)[p.paidInstallments]! : null;
-    return { ...purchaseFields(p), paidCount: p.paidInstallments, installmentCount: p.installments, next: next && toInstallmentView(next) };
-  }
-  const schedule = purchaseSchedule(p, payments, card.cutDay, today);
-  const row = schedule.find((r) => r.remaining.isPositive());
-  const next: InstallmentView | null = row
-    ? {
-        number: row.number,
-        dueDate: isoDay(row.dueDate),
-        capital: row.capitalDue.subtract(row.capitalPaid).amount.toString(),
-        interest: row.interestDue.subtract(row.interestPaid).amount.toString(),
-        total: row.remaining.amount.toString(),
-      }
-    : null;
-  const paidCount = schedule.filter((r) => !r.remaining.isPositive()).length;
-  return { ...purchaseFields(p), paidCount, installmentCount: schedule.length, next };
+/** Interés ya fijado que falta de una compra: el que está en lo debido más el que aún no se factura. */
+function interestOwedOf(balance: PurchaseBalance, due: readonly DueItem[]): Money {
+  const billed = due.filter((i) => i.kind === 'INTEREST' && i.purchaseId === balance.purchase.id).map((i) => i.amount);
+  return Money.sum([...billed, balance.unbilledInterest], CURRENCY);
 }
 
-function purchaseFields(p: CardPurchase): Omit<PurchaseView, 'next' | 'paidCount' | 'installmentCount'> {
+/**
+ * Vista de una compra según el estado de la tarjeta hoy (`snapshot`); una cerrada ya no está en él.
+ * La próxima cuota es la primera con capital por pagar, y las anteriores a ella cuentan como pagadas: el interés
+ * que aún puedan deber se cobra aparte, en el extracto.
+ */
+function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, due: readonly DueItem[]): PurchaseView {
+  if (!balance) {
+    return { ...purchaseFields(p), paidCount: p.paidInstallments, installmentCount: p.installments, next: null, commissionOwed: '0', interestOwed: '0' };
+  }
+  const { schedule } = balance;
+  const index = schedule.findIndex((r) => r.capitalDue.greaterThan(r.capitalPaid));
+  const row = schedule[index];
+  return {
+    ...purchaseFields(p),
+    paidCount: row ? index : schedule.length,
+    installmentCount: schedule.length,
+    next: row
+      ? {
+          number: row.number,
+          dueDate: isoDay(row.dueDate),
+          capital: row.capitalDue.subtract(row.capitalPaid).amount.toString(),
+          interest: row.interestDue.subtract(row.interestPaid).amount.toString(),
+          total: row.remaining.amount.toString(),
+        }
+      : null,
+    commissionOwed: balance.commissionOwed.amount.toString(),
+    interestOwed: interestOwedOf(balance, due).amount.toString(),
+  };
+}
+
+function purchaseFields(p: CardPurchase): Omit<PurchaseView, 'next' | 'paidCount' | 'installmentCount' | 'commissionOwed' | 'interestOwed'> {
   return {
     id: p.id,
     cardId: p.cardId,
     description: p.description,
     category: p.category ?? null,
     amount: p.amount.amount.toString(),
+    commission: p.commission.amount.toString(),
     installments: p.installments,
     paidInstallments: p.paidInstallments,
     purchaseDate: isoDay(p.purchaseDate),
@@ -302,15 +315,6 @@ function toStatementView(s: CardStatement): CardStatementView {
   };
 }
 
-/** La próxima fecha con algo por pagar y la suma de las cuotas que caen ese día. */
-function nextDue(purchases: readonly PurchaseView[]): CardView['next'] {
-  const pending = purchases.flatMap((p) => (p.next && BigInt(p.next.total) > 0n ? [p.next] : []));
-  if (pending.length === 0) return null;
-  const date = pending.reduce((min, i) => (i.dueDate < min ? i.dueDate : min), pending[0]!.dueDate);
-  const amount = pending.filter((i) => i.dueDate === date).reduce((sum, i) => sum + BigInt(i.total), 0n);
-  return { amount: amount.toString(), date };
-}
-
 const agreedOf = (p: CardPurchase): AgreedTerms => ({
   monthlyRatePpm: p.monthlyRatePpm,
   purchaseDate: isoDay(p.purchaseDate),
@@ -348,9 +352,10 @@ export class CardService {
   private toCardView(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], today: Date, horizon: Date, lastPaidFeeMonth: string | null): CardView {
     const own = purchases.filter((p) => p.cardId === card.id);
     const ownPayments = payments.filter((p) => p.cardId === card.id).sort((a, b) => a.seq - b.seq);
-    const views = own.map((p) => toPurchaseView(p, card, ownPayments, today)).sort(byPendingFirst);
     const last = ownPayments[ownPayments.length - 1];
     const snapshot = cardSnapshot(card, own, ownPayments, today);
+    const balances = new Map(snapshot.balances.map((b) => [b.purchase.id, b]));
+    const views = own.map((p) => toPurchaseView(p, balances.get(p.id), snapshot.due)).sort(byPendingFirst);
     const overdue = snapshot.due.filter((i) => i.overdue);
     const statement = cardStatement(card, own, ownPayments, today, CURRENCY, snapshot);
     const payable = statement.totalPayment.isPositive(); // El pago total del extracto es `maxPayment`.
@@ -367,7 +372,6 @@ export class CardService {
       monthlyRatePpm: card.rate?.monthlyPpm ?? 0,
       chargesInterest: !!card.rate,
       debt: cardDebtWithPayments([card], own, payments, CURRENCY).amount.toString(),
-      next: nextDue(views),
       purchases: views,
       pendingFees: feesStillOwed(card, purchases, ownPayments, horizon),
       lastPaidFeeMonth,

@@ -29,7 +29,7 @@ describe('datos de ejemplo con tarjeta', () => {
     const [card] = await s.cards.list();
     expect(card!.id.startsWith(SAMPLE_PREFIX)).toBe(true);
     expect(card!.purchases[0]!.id.startsWith(SAMPLE_PREFIX)).toBe(true);
-    expect(card!.next!.date).toBe('2026-04-15');
+    expect(card!.purchases[0]!.next!.dueDate).toBe('2026-04-15');
     expect(card!.debt).toBe('1200000');
   });
 

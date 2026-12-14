@@ -142,7 +142,33 @@ describe('la lista con pagos nuevos', () => {
     const card = await cardView();
     expect(card.lastCardPayment).toEqual({ id: 'pago-1', total: '50000', paidOn: '2026-04-15' });
     expect(card.purchases[0]!.next).toEqual({ number: 1, dueDate: '2026-04-15', capital: '74000', interest: '0', total: '74000' });
-    expect(card.next).toEqual({ amount: '74000', date: '2026-04-15' });
+  });
+
+  it('con las cuotas 2 y 3 adelantadas, la próxima es la 4 con todo su capital, aunque la 2 y la 3 aún vayan a tener intereses', async () => {
+    const { cardId } = await setup();
+    expect(await s.cards.payCard(cardId, { ...pay({ amount: '324000' }), paymentId: 'pago-1' })).toEqual({ ok: true });
+    expect((await cardView()).purchases[0]).toMatchObject({ paidCount: 3, installmentCount: 12, next: { number: 4, dueDate: '2026-07-15', capital: '100000' } });
+  });
+
+  it('con media cuota adelantada, la próxima es esa cuota y solo lo que falta de su capital', async () => {
+    const { cardId } = await setup();
+    expect(await s.cards.payCard(cardId, { ...pay({ amount: '274000' }), paymentId: 'pago-1' })).toEqual({ ok: true });
+    expect((await cardView()).purchases[0]).toMatchObject({ paidCount: 2, installmentCount: 12, next: { number: 3, dueDate: '2026-06-15', capital: '50000' } });
+  });
+
+  it('sin capital por pagar pero con interés ya fijado, dice cuánto interés falta', async () => {
+    // $5 a 6 cuotas al 10 % MV: todo el capital va en la cuota 1 y las demás solo pueden generar interés.
+    await s.cards.createCard({ name: 'Visa', dueDay: 15, paymentAccountId: accountId, feeKind: 'NONE', rateBasis: 'MV', rateText: '10' });
+    const cardId = (await cardView()).id;
+    expect(await s.cards.addPurchase({ cardId, description: 'Chicle', amount: '5', installments: 6, purchaseDate: '2026-03-02', firstDueDate: '2026-04-15' })).toEqual({ ok: true });
+    expect((await cardView()).purchases[0]).toMatchObject({ paidCount: 0, next: { number: 1 } });
+    now = APRIL_15;
+    expect(await s.cards.payCard(cardId, { ...pay({ amount: '1' }), paymentId: 'pago-1' })).toEqual({ ok: true });
+    now = new Date('2026-09-20T17:00:00Z');
+    expect(await s.cards.payCard(cardId, { ...pay({ amount: '9', paidOn: '2026-09-20' }), paymentId: 'pago-2' })).toEqual({ ok: true });
+    expect((await cardView()).purchases[0]).toMatchObject({ paidCount: 6, installmentCount: 6, next: null, interestOwed: '1', commissionOwed: '0' });
+    expect(await s.cards.payCard(cardId, { ...pay({ amount: '1', paidOn: '2026-09-20' }), paymentId: 'pago-3' })).toEqual({ ok: true });
+    expect((await cardView()).purchases[0]).toMatchObject({ next: null, interestOwed: '0', commissionOwed: '0' });
   });
 
   it('un pago viejo que terminaba antes sigue reduciendo las cuotas que se ven', async () => {

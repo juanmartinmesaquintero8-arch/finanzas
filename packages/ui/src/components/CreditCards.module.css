@@ -130,6 +130,23 @@
   color: var(--muted);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+}
+
+/* «cuota 1 de 8 · …» va en su propia línea: se ve con mayúscula inicial, como las demás. */
+.meta::first-letter {
+  text-transform: uppercase;
+}
+
+/* Una cuota vencida se distingue por peso y por el color del texto, sin un color nuevo. Si no cabe, baja entera de línea. */
+.lateLine {
+  text-wrap: wrap;
+}
+
+.late {
+  display: inline-block;
+  color: var(--text);
+  font-weight: 700;
 }
 
 .figure {

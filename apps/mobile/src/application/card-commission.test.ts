@@ -444,6 +444,47 @@ describe('pagar la tarjeta con comisión', () => {
   });
 });
 
+describe('la comisión en la fila de cada compra', () => {
+  const views = async () => (await s.cards.list()).find((c) => c.id === cardId)!.purchases;
+
+  it('trae la comisión y lo que falta de ella; pagada en parte, solo el resto', async () => {
+    expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
+    now = DEC_1;
+    expect((await views())[0]).toMatchObject({ commission: '5000', commissionOwed: '5000', next: { number: 1, capital: '125000' } });
+    expect(await s.cards.payCard(cardId, pay({ amount: '3000' }))).toEqual({ ok: true });
+    expect((await views())[0]).toMatchObject({ commission: '5000', commissionOwed: '2000' });
+  });
+
+  it('una compra registrada con cuotas ya pagadas no debe comisión', async () => {
+    expect(await s.cards.addPurchase(advance({ paidInstallments: 2 }))).toEqual({ ok: true });
+    expect((await views())[0]).toMatchObject({ commission: '5000', commissionOwed: '0', paidCount: 2, next: { number: 3, capital: '125000' } });
+  });
+
+  it('con todo el capital pagado pero no la comisión, la dice y sigue entre lo que aún se debe', async () => {
+    expect(await s.cards.addPurchase(advance({ description: 'Terminada', amount: '100', installments: 1, commission: undefined, paidInstallments: 1 }))).toEqual({ ok: true });
+    const done = (await stored()).id;
+    expect(await s.cards.addPurchase(advance({ firstDueDate: '2027-01-18' }))).toEqual({ ok: true });
+    const purchaseId = (await db.getAll('cardPurchases')).find((p) => p.id !== done)!.id;
+    await db.put('cardPayments', {
+      id: 'solo-capital',
+      cardId,
+      seq: 1,
+      paidOn: '2026-12-01T00:00:00.000Z',
+      fromAccountId: accountId,
+      total: '1000000',
+      currency: 'COP',
+      extraMode: null,
+      allocations: Array.from({ length: 8 }, (_, i) => ({ kind: 'INSTALLMENT' as const, purchaseId, number: i + 1, interest: '0', capital: '125000' })),
+      transactionIds: [],
+    });
+    now = DEC_1;
+    expect((await views()).map((p) => [p.description, p.next, p.commissionOwed, p.paidCount, p.installmentCount])).toEqual([
+      ['Avance a cuenta', null, '5000', 8, 8],
+      ['Terminada', null, '0', 1, 1],
+    ]);
+  });
+});
+
 describe('extracto de la tarjeta', () => {
   const statement = async () => (await s.cards.list()).find((c) => c.id === cardId)!.statement;
   const linesSum = (v: NonNullable<Awaited<ReturnType<typeof statement>>>) =>

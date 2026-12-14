@@ -66,8 +66,9 @@ describe('Programados: Tarjetas', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
     expect(await screen.findByText('Pago registrado.')).toBeInTheDocument();
     expect(await screen.findByText('Debes en total $1.100.000')).toBeInTheDocument();
-    // El plan no se recorta: la cuota 1 aún debe su interés, que ya bajó a 22.000 (2 % de 1.100.000).
-    expect(screen.getByText('Pagadas 0 · faltan 12')).toBeInTheDocument();
+    // El plan no se recorta: la cuota 1 ya tiene su capital adelantado y sigue la 2. Sus intereses van en el extracto.
+    expect(screen.getByText('Pagadas 1 · faltan 11')).toBeInTheDocument();
+    expect(screen.getByText('cuota 2 de 12 · $100.000 el 15 may')).toBeInTheDocument();
     expect((await services.transactions.page({})).items).toHaveLength(1);
     expect((await services.summary.projection('2026-03-31')).netWorth.amount).toBe('4900000');
   });

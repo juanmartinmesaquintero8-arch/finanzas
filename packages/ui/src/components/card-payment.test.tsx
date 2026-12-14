@@ -29,6 +29,9 @@ const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
   dueDayAnchor: 15,
   paidCount: 3,
   installmentCount: 12,
+  commission: '0',
+  commissionOwed: '0',
+  interestOwed: '0',
   next: { number: 4, dueDate: '2026-11-15', capital: '100000', interest: '18000', total: '118000' },
   ...over,
 });
@@ -46,7 +49,6 @@ const card = (over: Partial<CardView> = {}): CardView => ({
   monthlyRatePpm: 20000,
   chargesInterest: true,
   debt: '900000',
-  next: { amount: '118000', date: '2026-11-15' },
   purchases: [purchase()],
   pendingFees: [{ month: '2026-10', dueDate: '2026-11-15', amount: '18000' }],
   lastPaidFeeMonth: '2026-09',
@@ -188,21 +190,20 @@ describe('la tarjeta en la lista', () => {
     expect(screen.queryByText(/^Vencido/)).toBeNull();
   });
 
-  it('la próxima cuota y las cuotas de cada compra salen del cálculo nuevo', () => {
+  it('una cuota pagada en parte muestra solo lo que falta de su capital', () => {
     const partial = purchase({ paidCount: 1, installmentCount: 10, next: { number: 2, dueDate: '2026-11-15', capital: '74000', interest: '0', total: '74000' } });
-    setup([card({ purchases: [partial], next: { amount: '74000', date: '2026-11-15' } })]);
+    setup([card({ purchases: [partial] })]);
     expect(screen.getByText('Pagadas 1 · faltan 9')).toBeInTheDocument();
-    expect(screen.getByText('Próxima: $74.000 el 15 nov')).toBeInTheDocument();
-    expect(screen.getByText('Próxima cuota $74.000 el 15 nov')).toBeInTheDocument();
+    expect(screen.getByText('cuota 2 de 10 · $74.000 el 15 nov')).toBeInTheDocument();
   });
 
   it('sin deuda ni manejo no ofrece pagar', () => {
-    setup([card({ debt: '0', purchases: [], pendingFees: [], next: null, payable: false, statement: null })]);
+    setup([card({ debt: '0', purchases: [], pendingFees: [], payable: false, statement: null })]);
     expect(screen.queryByRole('button', { name: /^Pagar tarjeta/ })).toBeNull();
   });
 
   it('solo un manejo futuro (después de la próxima fecha de pago): lo lista, pero no ofrece pagar', () => {
-    setup([card({ debt: '0', purchases: [], next: null, pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }], payable: false, statement: null })]);
+    setup([card({ debt: '0', purchases: [], pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }], payable: false, statement: null })]);
     expect(screen.getByText('Manejo Visa Bancolombia (noviembre 2026)')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Pagar tarjeta/ })).toBeNull();
   });

@@ -43,6 +43,9 @@ const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
   dueDayAnchor: 15,
   paidCount: 3,
   installmentCount: 12,
+  commission: '0',
+  commissionOwed: '0',
+  interestOwed: '0',
   next: installment(4, '2026-12-15', '118000', '100000', '18000'),
   ...over,
 });
@@ -60,7 +63,6 @@ const card = (over: Partial<CardView> = {}): CardView => ({
   monthlyRatePpm: 20000,
   chargesInterest: true,
   debt: '900000',
-  next: { amount: '118000', date: '2026-12-15' },
   purchases: [purchase()],
   pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }],
   lastPaidFeeMonth: null,
@@ -400,11 +402,11 @@ describe('CardsScreen', () => {
     expect(screen.getByText('Tienes una cuenta tipo tarjeta de crédito. Si registras aquí esa misma tarjeta, no sumes su deuda dos veces.')).toBeInTheDocument();
   });
 
-  it('una tarjeta muestra deuda, próxima cuota, compras y manejo', () => {
+  it('una tarjeta muestra deuda, compras con su próxima cuota y manejo', () => {
     setup();
     expect(screen.getByRole('heading', { name: 'Visa Bancolombia' })).toBeInTheDocument();
     expect(screen.getByText('Debes en total $900.000')).toBeInTheDocument();
-    expect(screen.getByText('Próxima cuota $118.000 el 15 dic')).toBeInTheDocument();
+    expect(screen.getByText('cuota 4 de 12 · $100.000 el 15 dic')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Agregar compra en Visa Bancolombia' })).toBeInTheDocument();
     expect(screen.getByText('Pagadas 3 · faltan 9')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pagar tarjeta Visa Bancolombia' })).toBeInTheDocument();
@@ -418,6 +420,73 @@ describe('CardsScreen', () => {
     expect(screen.queryByRole('button', { name: 'Pagar cuota: Sofá' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Deshacer último pago: Sofá' })).toBeNull();
     expect(screen.getByText('Liquidada el 1 oct')).toBeInTheDocument();
+  });
+
+  describe('la fila de cada compra', () => {
+    const advance = (over: Partial<PurchaseView> = {}) =>
+      purchase({
+        description: 'Avance a cuenta',
+        amount: '1000000',
+        installments: 8,
+        installmentCount: 8,
+        paidInstallments: 0,
+        paidCount: 0,
+        firstDueDate: '2026-12-18',
+        commission: '5000',
+        commissionOwed: '5000',
+        next: installment(1, '2026-12-18', '145000', '125000', '20000'),
+        ...over,
+      });
+    /** Los textos de la fila, sin los botones. */
+    const row = (p: PurchaseView, today: string) => {
+      render(<CardsScreen cards={[card({ purchases: [p], pendingFees: [] })]} accounts={accounts} today={today} api={api()} />);
+      const item = screen.getByText(p.description).closest('li')!;
+      return [...item.querySelectorAll('p')].map((el) => el.textContent);
+    };
+
+    it('dice qué cuota sigue, solo su capital, y la comisión en su propia línea', () => {
+      expect(row(advance(), '2026-12-01')).toEqual(['cuota 1 de 8 · $125.000 el 18 dic', 'Comisión $5.000 el 18 dic']);
+      expect(screen.queryByText(/145\.000/)).toBeNull();
+    });
+
+    it('vencida: dice qué cuota es y desde cuándo', () => {
+      expect(row(advance({ commissionOwed: '0' }), '2026-12-20')).toEqual(['cuota 1 de 8 · Vencida el 18 dic: $125.000']);
+      expect(screen.getByText('Vencida el 18 dic: $125.000')).toBeInTheDocument();
+    });
+
+    it('la que vence hoy no está vencida', () => {
+      expect(row(advance({ commissionOwed: '0' }), '2026-12-18')).toEqual(['cuota 1 de 8 · $125.000 el 18 dic']);
+    });
+
+    it('con cuotas adelantadas, el número de cuota y las pagadas cuentan lo mismo', () => {
+      const p = advance({ paidCount: 3, commissionOwed: '0', next: installment(4, '2027-03-18', '145000', '125000', '20000') });
+      expect(row(p, '2026-12-01')).toEqual(['cuota 4 de 8 · $125.000 el 18 mar 2027']);
+      expect(screen.getByText('Pagadas 3 · faltan 5')).toBeInTheDocument();
+    });
+
+    it('pagada por completo solo si no falta nada', () => {
+      expect(row(advance({ paidCount: 8, next: null, commissionOwed: '0' }), '2026-12-01')).toEqual(['Pagada por completo']);
+    });
+
+    it.each([
+      ['la comisión', { commissionOwed: '5000' }, ['Solo falta por pagar:', 'Comisión $5.000 el 18 dic']],
+      ['intereses', { commissionOwed: '0', interestOwed: '1200' }, ['Solo falta por pagar:', 'Intereses $1.200']],
+      ['las dos cosas', { commissionOwed: '5000', interestOwed: '1200' }, ['Solo falta por pagar:', 'Comisión $5.000 el 18 dic', 'Intereses $1.200']],
+    ])('con todo el capital pagado pero faltando %s, dice qué falta', (_, over, lines) => {
+      expect(row(advance({ paidCount: 8, next: null, ...over }), '2026-12-01')).toEqual(lines);
+      expect(screen.queryByText('Pagada por completo')).toBeNull();
+    });
+
+    it('mientras queda capital, los intereses no se repiten en la fila: van en el extracto', () => {
+      expect(row(advance({ commissionOwed: '0', interestOwed: '20000' }), '2026-12-01')).toEqual(['cuota 1 de 8 · $125.000 el 18 dic']);
+    });
+  });
+
+  it('la cabecera no repite el extracto: sin él, dice que no hay cuotas por pagar', () => {
+    setup([card(), card({ id: 'c2', name: 'Sin deuda', debt: '0', purchases: [], pendingFees: [], payable: false, statement: null })]);
+    const head = (name: string) => [...screen.getByRole('heading', { name }).parentElement!.querySelectorAll('p')].map((el) => el.textContent);
+    expect(head('Visa Bancolombia')).toEqual(['Debes en total $900.000']);
+    expect(head('Sin deuda')).toEqual(['Debes en total $0', 'Sin cuotas por pagar']);
   });
 
   it('deshacer pide confirmación', async () => {

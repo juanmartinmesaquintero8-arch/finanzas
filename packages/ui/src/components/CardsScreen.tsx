@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import type { CardsApi } from '../lib/cards';
 import { formatDueDate, formatMoneyCompact, formatMonthLong } from '../lib/format';
-import type { Account, CardView, PurchaseView } from '../lib/types';
+import type { Account, CardView, InstallmentView, PurchaseView } from '../lib/types';
 import { ConfirmPanel, FeeAwareConfirmPanel } from './CardPanels';
 import { CardStatement } from './CardStatement';
 import styles from './CreditCards.module.css';
@@ -98,21 +98,32 @@ export function CardsScreen({ cards, accounts, today, api }: Props) {
   );
 }
 
-function overdue(amount: string, date: string, today: string): string {
-  return `Vencida el ${formatDueDate(date, today)}: ${formatMoneyCompact(amount)}`;
+/** Qué sigue en una compra: su cuota solo de capital, como el extracto, y la comisión aparte. Nunca «pagada» si aún debe algo. */
+function PurchaseStatus({ purchase: p, today }: { purchase: PurchaseView; today: string }) {
+  if (p.closedOn) return <p className={styles.meta}>Liquidada el {formatDueDate(p.closedOn, today)}</p>;
+  const commission = BigInt(p.commissionOwed) > 0n;
+  const onlyInterest = !p.next && BigInt(p.interestOwed) > 0n;
+  if (!p.next && !commission && !onlyInterest) return <p className={styles.meta}>Pagada por completo</p>;
+  return (
+    <div>
+      {p.next ? <NextInstallment next={p.next} count={p.installmentCount} today={today} /> : <p className={styles.meta}>Solo falta por pagar:</p>}
+      {commission && <p className={styles.meta}>{`Comisión ${formatMoneyCompact(p.commissionOwed)} el ${formatDueDate(p.firstDueDate, today)}`}</p>}
+      {onlyInterest && <p className={styles.meta}>{`Intereses ${formatMoneyCompact(p.interestOwed)}`}</p>}
+    </div>
+  );
 }
 
-function statusOf(p: PurchaseView, today: string): string {
-  if (p.closedOn) return `Liquidada el ${formatDueDate(p.closedOn, today)}`;
-  if (p.next && p.next.dueDate < today) return overdue(p.next.total, p.next.dueDate, today);
-  if (p.next) return `Próxima: ${formatMoneyCompact(p.next.total)} el ${formatDueDate(p.next.dueDate, today)}`;
-  return 'Pagada por completo';
-}
-
-function nextLine(card: CardView, today: string): string {
-  if (!card.next) return 'Sin cuotas por pagar';
-  if (card.next.date < today) return overdue(card.next.amount, card.next.date, today);
-  return `Próxima cuota ${formatMoneyCompact(card.next.amount)} el ${formatDueDate(card.next.date, today)}`;
+function NextInstallment({ next, count, today }: { next: InstallmentView; count: number; today: string }) {
+  const which = `cuota ${next.number} de ${count}`;
+  const amount = formatMoneyCompact(next.capital);
+  const date = formatDueDate(next.dueDate, today);
+  if (next.dueDate >= today) return <p className={styles.meta}>{`${which} · ${amount} el ${date}`}</p>;
+  return (
+    <p className={`${styles.meta} ${styles.lateLine}`}>
+      {`${which} · `}
+      <strong className={styles.late}>{`Vencida el ${date}: ${amount}`}</strong>
+    </p>
+  );
 }
 
 function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEditPurchase }: {
@@ -135,7 +146,7 @@ function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEdit
       <div className={styles.head}>
         <h2 className={styles.name}>{card.name}</h2>
         <p className={styles.debt}>Debes en total {formatMoneyCompact(card.debt)}</p>
-        <p className={styles.next}>{nextLine(card, today)}</p>
+        {!card.statement && <p className={styles.next}>Sin cuotas por pagar</p>}
         {BigInt(card.overdue) > 0n && <p className={`${styles.warning} ${styles.overdue}`}>Vencido {formatMoneyCompact(card.overdue)}</p>}
       </div>
       {card.statement && <CardStatement cardName={card.name} statement={card.statement} today={today} />}
@@ -166,7 +177,7 @@ function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEdit
                   Pagadas {p.paidCount} · faltan {p.installmentCount - p.paidCount}
                 </span>
               </div>
-              <p className={styles.meta}>{statusOf(p, today)}</p>
+              <PurchaseStatus purchase={p} today={today} />
               {panel === `undo:${p.id}` ? (
                 <ConfirmPanel
                   label={`Deshacer último pago de ${p.description}`}

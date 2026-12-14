@@ -176,9 +176,15 @@ export interface PurchaseView {
   monthlyRatePpm: number;
   closedOn: string | null;
   dueDayAnchor: number | null;
-  /** La cuota por pagar; null si está liquidada o pagada por completo. */
+  /** Comisión pactada; '0' si no tiene. */
+  commission: string;
+  /** Lo que falta de la comisión. */
+  commissionOwed: string;
+  /** Interés ya fijado que falta por pagar: en la tarjeta se ve en el extracto, no en cada cuota. */
+  interestOwed: string;
+  /** La primera cuota con capital por pagar, con solo lo que le falta; null si ya no se debe capital o está liquidada. */
   next: InstallmentView | null;
-  /** Cuotas ya pagadas por completo y cuotas que tiene hoy (terminar antes las reduce). */
+  /** Cuotas con su capital ya pagado (las anteriores a `next`) y cuotas que tiene hoy (terminar antes las reduce). */
   paidCount: number;
   installmentCount: number;
 }
@@ -224,7 +230,6 @@ export interface CardView {
   chargesInterest: boolean;
   /** Capital pendiente de todas sus compras. */
   debt: string;
-  next: { amount: string; date: string } | null;
   purchases: PurchaseView[];
   pendingFees: PendingFeeView[];
   /** Último mes de manejo con pago real ('YYYY-MM'); null si no hay ninguno. */

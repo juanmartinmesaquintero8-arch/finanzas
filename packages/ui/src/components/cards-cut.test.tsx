@@ -25,7 +25,6 @@ const card = (over: Partial<CardView> = {}): CardView => ({
   monthlyRatePpm: 0,
   chargesInterest: false,
   debt: '0',
-  next: null,
   purchases: [],
   pendingFees: [],
   lastPaidFeeMonth: null,
