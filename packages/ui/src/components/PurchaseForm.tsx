@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { feeImpactText, installmentsOf, purchaseSummary, validatePurchaseForm, type CardsApi, type PurchaseFormValues } from '../lib/cards';
 import { formatDueDate, formatGroupedDigits, formatMoneyCompact } from '../lib/format';
 import type { CardView, PurchaseInput, PurchaseView } from '../lib/types';
-import { useSubmit } from '../lib/use-submit';
+import { SAVE_FAILED, useSubmit } from '../lib/use-submit';
 import type { FieldErrors } from '../lib/validation';
 import { ChipGroup } from './ChipGroup';
 import styles from './CreditCards.module.css';
@@ -94,6 +94,22 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
     wasConfirming.current = isConfirming;
   }, [isConfirming]);
 
+  // Al no pasar la validación, el foco va al primer campo con error, aunque haya quedado fuera de la vista.
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const field = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    const chip = field?.querySelector<HTMLElement>('[role="radio"]');
+    (chip ?? field)?.focus();
+  }, [errors]);
+
+  const errorProps = (field: string) => (errors[field] ? { 'aria-invalid': true, 'aria-describedby': `cp-${field}-error` } : {});
+  const errorText = (field: string) =>
+    errors[field] && (
+      <p id={`cp-${field}-error`} className={ui.error}>
+        {errors[field]}
+      </p>
+    );
+
   function save(input: PurchaseInput) {
     void submit(() => (purchase ? api.updatePurchase(purchase.id, input) : api.addPurchase(input)));
   }
@@ -137,6 +153,12 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
     e.preventDefault();
     setFormError(null);
     setError(null);
+    // Va antes que los campos: sin la tarjeta tampoco hay fecha sugerida, y ese error taparía el motivo.
+    if (cardId && !card) {
+      setErrors({});
+      setFormError(CARD_GONE);
+      return;
+    }
     const result = validatePurchaseForm(values);
     if (!result.ok) {
       setErrors(result.errors);
@@ -159,8 +181,14 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
     if (purchase) {
       const ticket = ++latest.current;
       setChecking(true);
-      warning = feeImpactText(await api.purchaseChangeImpact(purchase.id, input).finally(() => setChecking(false)));
+      const impact = await api.purchaseChangeImpact(purchase.id, input).catch(() => null);
       if (ticket !== latest.current) return;
+      setChecking(false);
+      if (!impact) {
+        setFormError(SAVE_FAILED);
+        return;
+      }
+      warning = feeImpactText(impact);
     }
     setShowAll(false);
     setConfirming({ input, warning });
@@ -214,8 +242,8 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
         <label className={ui.label} htmlFor="cp-description">
           Qué compraste
         </label>
-        <input id="cp-description" className={ui.input} maxLength={160} autoComplete="off" value={description} aria-invalid={errors.description ? 'true' : undefined} onChange={(e) => setDescription(e.target.value)} />
-        {errors.description && <p className={ui.error}>{errors.description}</p>}
+        <input id="cp-description" className={ui.input} maxLength={160} autoComplete="off" value={description} {...errorProps('description')} onChange={(e) => setDescription(e.target.value)} />
+        {errorText('description')}
       </div>
     </>
   );
@@ -245,7 +273,7 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
 
   if (purchase?.locked) {
     return (
-      <form className={`${ui.card} ${form.form} ${styles.tall}`} onSubmit={handleLockedSubmit} noValidate>
+      <form className={`${ui.card} ${form.form} ${styles.tall}`} ref={formRef} onSubmit={handleLockedSubmit} noValidate>
         <p className={styles.help}>
           Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría. {savedCommission ? `El monto, las cuotas, las fechas y la comisión de ${formatMoneyCompact(savedCommission)}` : 'El monto, las cuotas y las fechas'} quedan como están.
         </p>
@@ -257,16 +285,15 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
   }
 
   return (
-    <form className={`${ui.card} ${form.form} ${styles.tall}`} onSubmit={handleSubmit} noValidate>
-      {!purchase && <ChipGroup label="Tarjeta" options={cards.map((c) => ({ value: c.id, label: c.name }))} value={cardId} onChange={setCardId} />}
-      {errors.card && <p className={ui.error}>{errors.card}</p>}
+    <form className={`${ui.card} ${form.form} ${styles.tall}`} ref={formRef} onSubmit={handleSubmit} noValidate>
+      {!purchase && <ChipGroup label="Tarjeta" options={cards.map((c) => ({ value: c.id, label: c.name }))} value={cardId} onChange={setCardId} error={errors.card} />}
       {textFields}
       <div className={ui.field}>
         <label className={ui.label} htmlFor="cp-amount">
           Monto
         </label>
-        <input ref={amountRef} id="cp-amount" className={ui.input} inputMode="numeric" autoComplete="off" placeholder="$ 0" value={amountText} aria-invalid={errors.amount ? 'true' : undefined} onChange={(e) => setAmountText(formatGroupedDigits(e.target.value))} />
-        {errors.amount && <p className={ui.error}>{errors.amount}</p>}
+        <input ref={amountRef} id="cp-amount" className={ui.input} inputMode="numeric" autoComplete="off" placeholder="$ 0" value={amountText} {...errorProps('amount')} onChange={(e) => setAmountText(formatGroupedDigits(e.target.value))} />
+        {errorText('amount')}
       </div>
       <ChipGroup label="Número de cuotas" options={INSTALLMENT_OPTIONS} value={choice} onChange={setChoice} />
       {choice === 'Otro' && (
@@ -274,32 +301,32 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
           <label className={ui.label} htmlFor="cp-other">
             ¿Cuántas cuotas?
           </label>
-          <input id="cp-other" className={ui.input} inputMode="numeric" maxLength={2} autoComplete="off" placeholder="1 a 72" value={otherText} onChange={(e) => setOtherText(e.target.value.replace(/\D/g, ''))} />
+          <input id="cp-other" className={ui.input} inputMode="numeric" maxLength={2} autoComplete="off" placeholder="1 a 72" value={otherText} {...errorProps('installments')} onChange={(e) => setOtherText(e.target.value.replace(/\D/g, ''))} />
+          {errorText('installments')}
         </div>
       )}
-      {errors.installments && <p className={ui.error}>{errors.installments}</p>}
       <div className={ui.field}>
         <label className={ui.label} htmlFor="cp-date">
           Fecha de la compra
         </label>
-        <input id="cp-date" type="date" className={ui.input} value={purchaseDate} aria-invalid={errors.purchaseDate ? 'true' : undefined} onChange={(e) => setPurchaseDate(e.target.value)} />
-        {errors.purchaseDate && <p className={ui.error}>{errors.purchaseDate}</p>}
+        <input id="cp-date" type="date" className={ui.input} value={purchaseDate} {...errorProps('purchaseDate')} onChange={(e) => setPurchaseDate(e.target.value)} />
+        {errorText('purchaseDate')}
       </div>
       <div className={ui.field}>
         <label className={ui.label} htmlFor="cp-first">
           Primera cuota
         </label>
-        <input id="cp-first" type="date" className={ui.input} value={firstDueDate} aria-invalid={errors.firstDueDate ? 'true' : undefined} onChange={(e) => setEditedFirstDue(e.target.value)} />
-        {errors.firstDueDate && <p className={ui.error}>{errors.firstDueDate}</p>}
+        <input id="cp-first" type="date" className={ui.input} value={firstDueDate} {...errorProps('firstDueDate')} onChange={(e) => setEditedFirstDue(e.target.value)} />
+        {errorText('firstDueDate')}
       </div>
       {categoryField}
       <div className={ui.field}>
         <label className={ui.label} htmlFor="cp-paid">
           Cuotas ya pagadas (opcional)
         </label>
-        <input id="cp-paid" className={ui.input} inputMode="numeric" maxLength={2} autoComplete="off" placeholder="0" value={paidText} aria-invalid={errors.paid ? 'true' : undefined} onChange={(e) => setPaidText(e.target.value.replace(/\D/g, ''))} />
+        <input id="cp-paid" className={ui.input} inputMode="numeric" maxLength={2} autoComplete="off" placeholder="0" value={paidText} {...errorProps('paid')} onChange={(e) => setPaidText(e.target.value.replace(/\D/g, ''))} />
         <p className={styles.help}>Si la compra es de antes, pon cuántas cuotas ya pagaste. No se crean movimientos.</p>
-        {errors.paid && <p className={ui.error}>{errors.paid}</p>}
+        {errorText('paid')}
       </div>
       {card?.chargesInterest && (
         <label className={styles.switch}>
@@ -323,15 +350,10 @@ export function PurchaseForm({ cards, today, api, initialCardId, purchase, onDon
             autoComplete="off"
             placeholder="$ 0"
             value={commissionText}
-            aria-invalid={errors.commission ? 'true' : undefined}
-            aria-describedby={errors.commission ? 'cp-commission-error' : undefined}
+            {...errorProps('commission')}
             onChange={(e) => setCommissionText(formatGroupedDigits(e.target.value))}
           />
-          {errors.commission && (
-            <p id="cp-commission-error" className={ui.error}>
-              {errors.commission}
-            </p>
-          )}
+          {errorText('commission')}
         </div>
       )}
       {buttons}

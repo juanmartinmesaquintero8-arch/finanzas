@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import type { ActionResult } from './action-result';
 
-const FAILED = 'No pudimos guardar. Intenta de nuevo.';
+export const SAVE_FAILED = 'No pudimos guardar. Intenta de nuevo.';
 
 /**
  * Ejecuta una acción de dinero una sola vez: mientras corre, y después si salió bien, ignora más toques.
@@ -26,7 +26,7 @@ export function useSubmit(onDone: (notice?: string) => void) {
       if (result.ok) notice = result.notice;
       else failure = result.error;
     } catch {
-      failure = FAILED;
+      failure = SAVE_FAILED;
     }
     if (failure === null) {
       onDone(notice);

@@ -537,6 +537,76 @@ describe('PurchaseForm', () => {
     });
   });
 
+  describe('errores de los campos', () => {
+    const send = () => userEvent.click(screen.getByRole('button', { name: /^(Continuar|Guardar cambios)$/ }));
+    async function change(label: string, text: string) {
+      await userEvent.clear(screen.getByLabelText(label));
+      if (text) await userEvent.type(screen.getByLabelText(label), text);
+    }
+
+    it('cada error va unido a su campo y el foco pasa al primero que falta, en el orden de la pantalla', async () => {
+      setup({}, { cards: [card(), card({ id: 'c2', name: 'Otra' })], initialCardId: undefined });
+      const cards = screen.getByRole('radiogroup', { name: 'Tarjeta' });
+      const step = async (field: HTMLElement, message: string, focused = field) => {
+        await send();
+        expect(field).toBeInvalid();
+        expect(field).toHaveAccessibleDescription(message);
+        expect(focused).toHaveFocus();
+      };
+      await userEvent.click(screen.getByRole('radio', { name: 'Otro' }));
+      await userEvent.click(screen.getByRole('switch', { name: 'Es un avance' }));
+      await change('Fecha de la compra', '');
+      await change('Cuotas ya pagadas (opcional)', '99');
+      await change('Comisión del avance', '');
+      await step(cards, 'Elige la tarjeta.', within(cards).getByRole('radio', { name: 'Visa Bancolombia' }));
+      await userEvent.click(screen.getByRole('radio', { name: 'Visa Bancolombia' }));
+      await step(screen.getByLabelText('Qué compraste'), 'Escribe qué compraste.');
+      expect(cards).not.toBeInvalid();
+      expect(cards).not.toHaveAccessibleDescription();
+      await change('Qué compraste', 'Nevera');
+      await step(screen.getByLabelText('Monto'), 'Escribe un monto mayor a cero.');
+      await change('Monto', '100000');
+      await step(screen.getByLabelText('¿Cuántas cuotas?'), 'El número de cuotas va de 1 a 72.');
+      await change('¿Cuántas cuotas?', '8');
+      await step(screen.getByLabelText('Fecha de la compra'), 'Elige la fecha de la compra.');
+      await change('Fecha de la compra', '2026-11-08');
+      await change('Primera cuota', '2026-11-01');
+      await step(screen.getByLabelText('Primera cuota'), 'La primera cuota no puede ser antes de la compra.');
+      await change('Primera cuota', '2026-12-15');
+      await step(screen.getByLabelText('Cuotas ya pagadas (opcional)'), 'Las cuotas ya pagadas no pueden ser más que el total de cuotas.');
+      await change('Cuotas ya pagadas (opcional)', '');
+      await step(screen.getByLabelText('Comisión del avance'), 'Escribe la comisión del avance.');
+      await change('Comisión del avance', '5000');
+      await send();
+      expect(screen.getByRole('region', { name: 'Confirmar compra' })).toBeInTheDocument();
+    });
+
+    it('al volver a enviar sin corregir, el foco vuelve al campo', async () => {
+      setup();
+      await send();
+      screen.getByLabelText('Primera cuota').focus();
+      await send();
+      expect(screen.getByLabelText('Qué compraste')).toHaveFocus();
+    });
+
+    it('escribir en otro campo no devuelve el foco al del error', async () => {
+      setup();
+      await send();
+      await userEvent.type(screen.getByLabelText('Categoría (opcional)'), 'Hogar');
+      expect(screen.getByLabelText('Categoría (opcional)')).toHaveValue('Hogar');
+      expect(screen.getByLabelText('Categoría (opcional)')).toHaveFocus();
+    });
+
+    it('en una compra con pagos, la descripción vacía también', async () => {
+      const { a } = setup({}, { purchase: purchase() });
+      await change('Qué compraste', '');
+      await send();
+      expect(screen.getByLabelText('Qué compraste')).toHaveFocus();
+      expect(screen.getByLabelText('Qué compraste')).toHaveAccessibleDescription('Escribe qué compraste.');
+      expect(a.updatePurchase).not.toHaveBeenCalled();
+    });
+  });
+
   describe('lo que se confirma es lo que se guarda', () => {
     it('si la tarjeta cambia con la confirmación abierta, las cifras se calculan otra vez', async () => {
       const a = api({
@@ -570,6 +640,49 @@ describe('PurchaseForm', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(message);
       expect(screen.getByLabelText('Qué compraste')).toHaveValue('Nevera');
       expect(screen.getByLabelText('Monto')).toHaveFocus();
+    });
+
+    it('si la tarjeta ya no está, «Continuar» lo sigue diciendo con el mismo mensaje', async () => {
+      const a = api();
+      const form = (cards: CardView[]) => <PurchaseForm cards={cards} today={TODAY} api={a} initialCardId="c1" onDone={vi.fn()} onCancel={vi.fn()} />;
+      const { rerender } = render(form([card()]));
+      await fill();
+      rerender(form([card({ id: 'c2', name: 'Otra' })]));
+      for (let i = 0; i < 2; i++) {
+        await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+        expect(screen.getByRole('alert')).toHaveTextContent('No encontramos esta tarjeta. Cierra el formulario y revisa tus tarjetas.');
+        expect(screen.queryByText('Elige la fecha de la primera cuota.')).toBeNull();
+      }
+      expect(a.previewPurchase).not.toHaveBeenCalled();
+    });
+
+    it('si falla la revisión del manejo lo dice, no pasa a confirmar sin el aviso, y deja volver a intentar', async () => {
+      const impact = vi.fn().mockRejectedValueOnce(new Error('base cerrada')).mockResolvedValue({ lostCount: 1, lostAmount: '18000', changedCount: 0 });
+      const { a } = setup({ purchaseChangeImpact: impact }, { purchase: purchase({ paidInstallments: 0, locked: false }) });
+      await userEvent.type(screen.getByLabelText('Monto'), '0');
+      await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos guardar. Intenta de nuevo.');
+      expect(screen.queryByRole('region', { name: 'Confirmar compra' })).toBeNull();
+      expect(a.updatePurchase).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      expect(await screen.findByText('Dejarás de ver 1 cuota de manejo por $18.000.')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('una revisión descartada que falla no muestra error ni suelta el botón de la nueva', async () => {
+      const ends: { fail: () => void; ok: () => void }[] = [];
+      const impact = vi.fn(() => new Promise<FeeImpact>((ok, fail) => ends.push({ ok: () => ok({ lostCount: 0, lostAmount: '0', changedCount: 0 }), fail: () => fail(new Error('base cerrada')) })));
+      setup({ purchaseChangeImpact: impact }, { purchase: purchase({ paidInstallments: 0, locked: false }) });
+      const save = () => screen.getByRole('button', { name: 'Guardar cambios' });
+      await userEvent.type(screen.getByLabelText('Monto'), '0');
+      await userEvent.click(save());
+      await userEvent.type(screen.getByLabelText('Monto'), '0');
+      await userEvent.click(save());
+      await act(async () => ends[0]!.fail());
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(save()).toBeDisabled();
+      await act(async () => ends[1]!.ok());
+      expect(screen.getByRole('region', { name: 'Confirmar compra' })).toBeInTheDocument();
     });
 
     it('el foco va al resumen al abrirse, y al monto al corregir; al abrir el formulario no se mueve', async () => {
