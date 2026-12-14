@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppServices } from '@/application/create-services';
@@ -99,16 +99,19 @@ describe('Programados: Tarjetas', () => {
 
 describe('avances con comisión, de la pantalla a lo guardado', () => {
   const press = (name: string) => userEvent.click(screen.getByRole('button', { name }));
-  const purchase = async () => (await services.cards.list())[0]!.purchases[0]!;
+  /** Lo guardado. En `act`: mientras se lee, la pantalla puede estar recibiendo el mismo cambio. */
+  const purchase = () => act(async () => (await services.cards.list())[0]!.purchases[0]!);
   async function change(label: string, text: string) {
     await userEvent.clear(screen.getByLabelText(label));
     await userEvent.type(screen.getByLabelText(label), text);
   }
+  /** La pantalla de Tarjetas, ya con los servicios cargados. */
+  const openCards = () => act(async () => void (await renderWithServices(<ScheduledPage />, services)));
   /** Una compra ya guardada y su formulario de edición abierto. */
   async function editing(over = {}) {
     const card = await createCard({ rateBasis: undefined, rateText: undefined });
     expect(await services.cards.addPurchase({ cardId: card.id, description: 'Avance', amount: '1000000', installments: 8, purchaseDate: '2026-03-02', firstDueDate: '2026-04-15', commission: '5000', ...over })).toEqual({ ok: true });
-    await renderWithServices(<ScheduledPage />, services);
+    await openCards();
     await openEdit();
     return purchase();
   }
@@ -120,7 +123,7 @@ describe('avances con comisión, de la pantalla a lo guardado', () => {
 
   it('registra el avance con lo que dice la confirmación', async () => {
     await createCard({ rateBasis: undefined, rateText: undefined });
-    await renderWithServices(<ScheduledPage />, services);
+    await openCards();
     await userEvent.click(await screen.findByRole('button', { name: 'Agregar compra en Visa' }));
     await userEvent.type(await screen.findByLabelText('Qué compraste'), 'Avance');
     await userEvent.type(screen.getByLabelText('Monto'), '1000000');
@@ -174,7 +177,7 @@ describe('avances con comisión, de la pantalla a lo guardado', () => {
     await services.cards.addPurchase({ cardId: card.id, description: 'Avance', amount: '1000000', installments: 8, purchaseDate: '2026-03-02', firstDueDate: '2026-04-15', commission: '5000' });
     expect(await services.cards.payCard(card.id, { amount: '1000', paidOn: '2026-03-10', fromAccountId: accountId, paymentId: 'pg1' })).toEqual({ ok: true });
     const before = await purchase();
-    await renderWithServices(<ScheduledPage />, services);
+    await openCards();
     await openEdit();
     expect(screen.getByText(/la comisión de \$5\.000 quedan como están\.$/)).toBeInTheDocument();
     expect(screen.queryByRole('switch')).toBeNull();
