@@ -778,16 +778,15 @@ export class CardService {
     });
   }
 
-  /** Atajos del formulario al día del pago: pago mínimo (lo vencido y lo del periodo) y pago total (el máximo). */
+  /** Atajos del formulario: el pago mínimo y el pago total del extracto al día del pago. */
   async paymentShortcuts(cardId: string, paidOnText: string): Promise<CardPaymentShortcuts> {
     try {
       const card = await this.requireCard(cardId);
       const [purchases, payments] = await this.cardState(card.id);
       const paidOn = parseCardDate(paidOnText);
       validatePaymentDate(paidOn, payments, parseDay(todayISO(this.ctx.now())));
-      const snapshot = cardSnapshot(card, purchases, payments, paidOn);
-      const thisMonth = snapshot.due.reduce((sum, i) => sum + i.amount.amount, 0n);
-      return { ok: true, thisMonth: thisMonth.toString(), max: maxPayment(card, purchases, payments, paidOn, CURRENCY, snapshot).amount.toString() };
+      const { minimumPayment, totalPayment } = cardStatement(card, purchases, payments, paidOn, CURRENCY);
+      return { ok: true, thisMonth: minimumPayment.amount.toString(), max: totalPayment.amount.toString() };
     } catch (e) {
       return { ok: false, error: toMessage(e), ...(isExpected(e) ? {} : { retry: true }) };
     }
