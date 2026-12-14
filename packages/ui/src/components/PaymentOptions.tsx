@@ -22,12 +22,15 @@ const NO_DATE: Options = { state: 'empty', text: 'Elige la fecha del pago para v
 const NOTHING: Options = { state: 'empty', text: 'En esta fecha no hay nada que pagar.' };
 const FAILED: Options = { state: 'failed', error: 'No pudimos calcular las opciones de pago.', retry: true };
 
+/** Al escribir el año con teclado, el campo va dando 0002, 0020, 0202…: la fecha aún no está completa. */
+const isComplete = (day: string): boolean => day !== '' && Number(day.split('-')[0]) >= 2000;
+
 /** El pago mínimo y el pago total al día elegido. `reload` los vuelve a pedir, por si la tarjeta cambió. */
 export function usePaymentOptions(api: CardsApi, cardId: string, paidOn: string): { options: Options; reload: () => void } {
   const [options, setOptions] = useState<Options>(LOADING);
   const [turn, setTurn] = useState(0);
   useEffect(() => {
-    if (!paidOn) {
+    if (!isComplete(paidOn)) {
       setOptions(NO_DATE);
       return undefined;
     }

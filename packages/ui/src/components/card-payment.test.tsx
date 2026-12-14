@@ -356,6 +356,24 @@ describe('formulario «Pagar tarjeta»', () => {
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
+    it('mientras se escribe el año la fecha está sin completar: no avisa ni pide opciones; completa y no permitida sí dice el motivo', async () => {
+      const OUT_OF_RANGE = 'La fecha debe estar entre el año 2000 y el 2100.';
+      const a = setup([card()], { paymentShortcuts: vi.fn(async (_id: string, paidOn: string) => (paidOn === TODAY ? good : { ok: false as const, error: paidOn === '2101-04-10' ? OUT_OF_RANGE : BEFORE_LAST })) });
+      await openForm();
+      await screen.findByRole('button', { name: 'Pago total $936.000' });
+      const date = screen.getByLabelText('Fecha del pago');
+      for (const partial of ['0002-04-10', '0020-04-10', '0202-04-10']) {
+        fireEvent.change(date, { target: { value: partial } });
+        expect(await within(options()).findByText('Elige la fecha del pago para ver las opciones.')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).toBeNull();
+      }
+      expect(a.paymentShortcuts).toHaveBeenCalledTimes(1);
+      fireEvent.change(date, { target: { value: '2000-04-10' } });
+      expect(await within(options()).findByRole('alert')).toHaveTextContent(BEFORE_LAST);
+      fireEvent.change(date, { target: { value: '2101-04-10' } });
+      await vi.waitFor(() => expect(within(options()).getByRole('alert')).toHaveTextContent(OUT_OF_RANGE));
+    });
+
     it('si el servicio rechaza el monto, las opciones se piden otra vez: «Pago total» no ofrece un valor viejo junto al máximo nuevo', async () => {
       const paymentShortcuts = vi.fn().mockResolvedValueOnce({ ok: true, thisMonth: '136000', max: '1200000' }).mockResolvedValue({ ok: true, thisMonth: '0', max: '900000' });
       setup([card()], { paymentShortcuts, previewCardPayment: vi.fn().mockResolvedValue({ ok: false, error: 'El máximo que puedes pagar es $900.000.' }) });
