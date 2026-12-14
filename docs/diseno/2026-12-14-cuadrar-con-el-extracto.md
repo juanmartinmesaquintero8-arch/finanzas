@@ -1,0 +1,130 @@
+# Diseño: cuadrar una compra con el extracto y abonar como el banco
+
+Fecha: 2026-12-14. Sigue a `2026-12-11-tarjeta-como-nu.md`. Todas las cifras de este documento son inventadas.
+
+## 1. Intención
+
+El dueño comparó la app con el extracto de su banco y los números no coincidieron:
+
+- Una compra quedó con un saldo distinto al del banco. La app no tiene cómo corregirlo sin deshacer pagos.
+- Cuando paga de más, la app adelanta las cuotas siguientes una por una. El banco hace otra cosa (§3).
+- El pago mínimo de la app no puede igualar el del banco, porque el banco calcula los intereses por días.
+
+Lo que pidió (2026-12-14):
+
+1. **Cuadrar con el extracto**: escribir en una compra lo que dice el banco y que la app lo use desde ahí.
+2. **Abonar como el banco**: la plata de más primero cubre el próximo pago y lo que sobra baja por igual las
+   cuotas siguientes.
+
+Quedan fuera de este documento, en ramas aparte: corregir el día de corte cuando ya hay pagos, y un solo
+renglón por tarjeta en Inicio.
+
+## 2. Objetivos y lo que sería un fracaso
+
+**Objetivos**
+- Después de cuadrar las compras de una tarjeta con su extracto, el pago mínimo y el pago total de la app son
+  **iguales, al peso,** a los del extracto.
+- Cuadrar no crea movimientos ni cambia el saldo de ninguna cuenta.
+- Cuadrar se puede quitar y la compra vuelve exactamente a como estaba.
+- Un pago con plata de más reparte como el banco (§3), y el desglose lo explica antes de confirmar.
+
+**Fracaso**
+- Una cifra de la app cambia sin que el dueño haya cuadrado o pagado.
+- Se pierde o cambia un pago ya guardado.
+- Una copia de seguridad hecha con esta versión no se puede recuperar en ella.
+
+## 3. Cómo abona el banco (verificado con dos extractos del dueño)
+
+Ejemplo con cifras inventadas: un avance de $600.000 a 6 cuotas de $100.000. Las cuotas 1 y 2 ya están pagadas,
+así que quedan 4 ($400.000). Antes del próximo corte el dueño paga $140.000 más de lo que debía:
+
+1. **Primero el próximo pago.** $100.000 cubren el capital de la cuota 3, aunque su corte aún no haya llegado.
+   El extracto siguiente solo cobra los intereses de ese mes y lo muestra como "Abono" que resta del mínimo.
+2. **Lo que sobra baja todas las demás por igual.** $40.000 bajan el saldo de las cuotas 4 a 6 de $300.000 a
+   $260.000, y el banco las vuelve a repartir: 3 cuotas de $86.667, $86.667 y $86.666.
+
+Lo comprobamos con los extractos reales del dueño: el abono al mínimo, el saldo que queda y la cuota nueva
+salen exactos al centavo.
+
+**No sabemos** a qué compra va lo que sobra cuando hay varias con cuotas por delante: en el caso real solo había
+una. Decisión provisional: a la compra **más antigua** primero, hasta bajarla a cero, y luego a la siguiente.
+Se revisa con el próximo extracto que lo muestre.
+
+## 4. Cuadrar una compra con el extracto
+
+### 4.1 Lo que el dueño escribe
+En cada compra abierta, un botón **"Cuadrar con el extracto"** abre un formulario con:
+
+| Campo | Ejemplo | Regla |
+|---|---|---|
+| Fecha límite del extracto | 18 dic | La próxima fecha de pago de la tarjeta; se muestra, no se escribe |
+| Capital que cobra este extracto | $0 | ≥ 0 |
+| Intereses que cobra este extracto | $9.000 | ≥ 0 |
+| Saldo que queda después | $330.000 | ≥ 0 |
+| Cuotas que faltan | 3 | De 1 a 72 si hay saldo; 0 si no |
+| Fecha de la siguiente cuota | 18 ene | Después de la fecha límite |
+
+Antes de guardar, la app muestra el antes y el después: lo que esa compra suma al pago mínimo y la deuda total.
+La comisión de la compra no se toca, porque ya tiene su propio campo.
+
+### 4.2 Qué hace la app
+- La compra guarda **un ajuste**: la fecha en que se hizo, el último pago de la tarjeta que ya existía en ese
+  momento (`afterSeq`) y los seis datos del formulario.
+- Desde el ajuste, las cuotas de esa compra salen del ajuste y no del monto original:
+  - una cuota en la fecha límite con el capital y los intereses escritos (intereses ya fijados, no estimados);
+  - luego las cuotas que faltan, mes a mes desde la fecha siguiente, con capital igual (el residuo en la primera)
+    e intereses estimados como hoy, sobre el saldo que quede.
+- Los pagos de la tarjeta anteriores al ajuste ya no cuentan para esa compra: el extracto ya los incluye.
+  Los pagos posteriores se aplican a las cuotas nuevas, como siempre.
+- "Debes en total", el pago mínimo, el pago total, el desglose de pago, Inicio y las gráficas usan las cuotas
+  nuevas. Ninguna cuenta cambia de saldo.
+- La compra muestra una línea pequeña: «Cuadrada con el extracto el 14 dic».
+
+### 4.3 Cambiar o quitar el ajuste
+- Volver a cuadrar reemplaza el ajuste anterior.
+- **Quitar el ajuste** devuelve la compra a como estaba. Solo se puede si no hay pagos de la tarjeta después del
+  ajuste que hayan tocado esa compra; si los hay, se explica cuáles deshacer primero.
+- "Deshacer último pago de la tarjeta" no puede deshacer un pago anterior al ajuste que tocó esa compra, porque
+  cambiaría la plata de una cuenta sin cambiar la deuda. El mensaje pide quitar el ajuste primero.
+
+### 4.4 Datos y copias
+- El ajuste se guarda dentro de la compra. La base local no cambia de versión.
+- Copia de seguridad **v7**: incluye el ajuste. Las copias v1 a v6 se siguen recuperando.
+- Validaciones de la copia: los mismos límites que el formulario, fechas válidas, `afterSeq` existente.
+- **Volver a la versión anterior**: la versión anterior ignoraría el ajuste y mostraría las cuotas viejas.
+  Antes de volver hay que quitar los ajustes, o recuperar la copia hecha antes de publicar.
+
+## 5. Abonar como el banco
+
+- El reparto de un pago queda así:
+  1. lo debido, como hoy (lo vencido y lo del periodo);
+  2. la comisión aún no facturada, como hoy;
+  3. **el próximo pago**: las cuotas de la siguiente fecha de pago (interés ya fijado y capital), como hoy, pero
+     solo esa fecha;
+  4. **lo que sobra** baja el saldo de las cuotas siguientes y se reparte por igual (`EXTRA` con `LOWER`, que ya
+     existe), compra por compra según §3.
+- Los pagos ya guardados no cambian: cada pago guarda su reparto.
+- El desglose antes de confirmar dice, por compra: «$100.000 al pago del 18 ene» y «$40.000 bajan tus cuotas
+  siguientes: quedan 3 de $86.667».
+- La versión publicada hoy ya sabe leer `EXTRA` con `LOWER`, así que volver atrás no rompe nada.
+
+## 6. Criterios de aceptación
+
+1. Con un escenario de prueba inventado, armado con la misma forma del extracto real del dueño (una compra con
+   cuota ya cubierta por un abono, un avance con comisión, una compra a 1 cuota y la cuota de manejo), después
+   de cuadrar, el pago mínimo de la app es igual al del extracto, al peso, y el pago total también.
+2. Cuadrar no cambia el saldo de ninguna cuenta ni crea movimientos.
+3. Quitar el ajuste devuelve exactamente las mismas cifras que antes de cuadrar.
+4. El ejemplo de §3 da $100.000 al próximo pago y 3 cuotas de $86.667 / $86.667 / $86.666.
+5. Pagar con plata de más y luego deshacer ese pago devuelve las cifras de antes.
+6. Una copia v7 se recupera completa; v1 a v6 siguen funcionando.
+7. Ninguna prueba existente se rompe, salvo las que verifican el reparto viejo de la plata de más, que se
+   actualizan a la regla nueva.
+8. Rendimiento: calcular la tarjeta con 5.000 compras no tarda más que hoy; cuadrar no hace más lecturas de la base
+   que editar una compra.
+
+## 7. Orden de trabajo
+
+1. Rama `feat/tarjeta-cuadrar-extracto`: dominio del ajuste, servicio, formulario, copia v7, e2e.
+2. Después, sobre ella, el reparto de §5.
+3. Revisión de código de toda la rama antes de unir. Se publica solo con el permiso del dueño.
