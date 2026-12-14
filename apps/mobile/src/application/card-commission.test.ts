@@ -443,3 +443,59 @@ describe('pagar la tarjeta con comisión', () => {
     expect(result.ok && result.preview.purchases.map((p) => [p.purchaseId, p.paidOff]).sort()).toEqual([[avance, false], [libro, true]].sort());
   });
 });
+
+describe('extracto de la tarjeta', () => {
+  const statement = async () => (await s.cards.list()).find((c) => c.id === cardId)!.statement;
+  const linesSum = (v: NonNullable<Awaited<ReturnType<typeof statement>>>) =>
+    BigInt(v.installments) + BigInt(v.interest) + BigInt(v.fees) + BigInt(v.commissions) - BigInt(v.advance);
+
+  it('el 1 dic trae fecha límite, periodo, líneas, mínimo 130.000 y total 1.005.000', async () => {
+    expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
+    now = DEC_1;
+    expect(await statement()).toEqual({
+      dueDate: '2026-12-18',
+      period: { from: '2026-10-29', to: '2026-11-28' },
+      installments: '125000',
+      interest: '0',
+      fees: '0',
+      commissions: '5000',
+      advance: '0',
+      minimumPayment: '130000',
+      totalPayment: '1005000',
+    });
+  });
+
+  it('con manejo e intereses, cada valor va en su línea y coincide con los atajos de pagar', async () => {
+    const visaId = await cardWithFee({ nevera: '5000' });
+    const visa = (await s.cards.list()).find((c) => c.id === visaId)!.statement!;
+    expect(visa).toMatchObject({ installments: '200000', interest: '24000', fees: '18000', commissions: '5000', advance: '0', minimumPayment: '247000' });
+    expect(linesSum(visa)).toBe(247000n);
+    expect(await s.cards.paymentShortcuts(visaId, '2026-12-01')).toEqual({ ok: true, thisMonth: visa.minimumPayment, max: visa.totalPayment });
+  });
+
+  it('tras pagar de más, el adelanto se descuenta en el extracto siguiente', async () => {
+    expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
+    now = DEC_1;
+    expect(await s.cards.payCard(cardId, pay({ amount: '200000' }))).toEqual({ ok: true });
+    now = JAN_5;
+    const v = (await statement())!;
+    expect(v).toMatchObject({ dueDate: '2027-01-18', installments: '125000', commissions: '0', advance: '70000', minimumPayment: '55000', totalPayment: '805000' });
+    expect(linesSum(v)).toBe(55000n);
+  });
+
+  it('antes del primer corte el mínimo es 0 y el total ya se puede pagar', async () => {
+    expect(await s.cards.addPurchase(advance())).toEqual({ ok: true });
+    expect(await statement()).toMatchObject({ dueDate: '2026-11-18', installments: '0', commissions: '0', minimumPayment: '0', totalPayment: '1005000' });
+  });
+
+  it('sin día de corte no hay periodo', async () => {
+    expect(await s.cards.createCard({ name: 'Sin corte', dueDay: 18, paymentAccountId: accountId, feeKind: 'NONE' })).toEqual({ ok: true });
+    const id = (await s.cards.list()).find((c) => c.name === 'Sin corte')!.id;
+    expect(await s.cards.addPurchase(advance({ cardId: id }))).toEqual({ ok: true });
+    expect((await s.cards.list()).find((c) => c.id === id)!.statement).toMatchObject({ period: null, totalPayment: '1005000' });
+  });
+
+  it('sin nada que pagar no hay extracto', async () => {
+    expect((await s.cards.list())[0]).toMatchObject({ payable: false, statement: null });
+  });
+});

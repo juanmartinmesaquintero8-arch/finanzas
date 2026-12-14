@@ -8,6 +8,7 @@ import type {
   CardPaymentPreviewInput,
   CardPaymentPreviewResult,
   CardPaymentShortcuts,
+  CardStatementView,
   CardView,
   FeeImpact,
   PurchaseInput,
@@ -162,6 +163,25 @@ export function feeImpactText(impact: FeeImpact): string | null {
     parts.push(added === 1 ? `Aparecerá 1 cuota de manejo nueva por ${by}.` : `Aparecerán ${added} cuotas de manejo nuevas por ${by}.`);
   }
   return parts.length > 0 ? parts.join(' ') : null;
+}
+
+/** Una línea del extracto; `negative` si resta. */
+export interface StatementLine {
+  label: string;
+  amount: string;
+  negative?: true;
+}
+
+/** Las líneas que forman el pago mínimo, en el orden del extracto y sin las que están en cero. */
+export function statementLines(s: CardStatementView): StatementLine[] {
+  const lines: StatementLine[] = [
+    { label: 'Cuotas del mes', amount: s.installments },
+    { label: 'Intereses', amount: s.interest },
+    { label: 'Cuota de manejo', amount: s.fees },
+    { label: 'Comisiones', amount: s.commissions },
+    { label: 'Adelanto aplicado', amount: s.advance, negative: true },
+  ];
+  return lines.filter((l) => BigInt(l.amount) !== 0n);
 }
 
 const money = formatMoneyCompact;

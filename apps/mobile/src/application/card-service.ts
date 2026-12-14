@@ -10,6 +10,7 @@ import {
   billingMonthOf,
   cardDebtWithPayments,
   cardSnapshot,
+  cardStatement,
   commissionOwed,
   purchaseSchedule,
   type Allocation,
@@ -20,6 +21,7 @@ import {
   paymentPreview,
   validatePaymentDate,
   type CardPayment,
+  type CardStatement,
   type PaymentPreview,
   cardFeesDue,
   firstDueDateFor,
@@ -46,6 +48,7 @@ import {
   type CardPaymentPreviewResult,
   type CardPaymentShortcuts,
   CARD_CHANGED,
+  type CardStatementView,
   type CardView,
   type FeeImpact,
   type PayFeeInput,
@@ -284,6 +287,21 @@ function signatureOf(total: Money, paidOn: Date, allocations: readonly Allocatio
   return [total.amount.toString(), isoDay(paidOn), ...parts].join('|');
 }
 
+/** El extracto del dominio como lo pide la pantalla: fechas 'YYYY-MM-DD' y dinero como texto entero. */
+function toStatementView(s: CardStatement): CardStatementView {
+  return {
+    dueDate: isoDay(s.dueDate),
+    period: s.period && { from: isoDay(s.period.from), to: isoDay(s.period.to) },
+    installments: s.installments.amount.toString(),
+    interest: s.interest.amount.toString(),
+    fees: s.fees.amount.toString(),
+    commissions: s.commissions.amount.toString(),
+    advance: s.advance.amount.toString(),
+    minimumPayment: s.minimumPayment.amount.toString(),
+    totalPayment: s.totalPayment.amount.toString(),
+  };
+}
+
 /** La próxima fecha con algo por pagar y la suma de las cuotas que caen ese día. */
 function nextDue(purchases: readonly PurchaseView[]): CardView['next'] {
   const pending = purchases.flatMap((p) => (p.next && BigInt(p.next.total) > 0n ? [p.next] : []));
@@ -334,6 +352,7 @@ export class CardService {
     const last = ownPayments[ownPayments.length - 1];
     const snapshot = cardSnapshot(card, own, ownPayments, today);
     const overdue = snapshot.due.filter((i) => i.overdue);
+    const payable = maxPayment(card, own, ownPayments, today, CURRENCY, snapshot).isPositive();
     return {
       id: card.id,
       name: card.name,
@@ -353,7 +372,8 @@ export class CardService {
       lastPaidFeeMonth,
       overdue: Money.sum(overdue.map((i) => i.amount), CURRENCY).amount.toString(),
       lastCardPayment: last ? { id: last.id, total: last.total.amount.toString(), paidOn: isoDay(last.paidOn) } : null,
-      payable: maxPayment(card, own, ownPayments, today, CURRENCY, snapshot).isPositive(),
+      payable,
+      statement: payable ? toStatementView(cardStatement(card, own, ownPayments, today, CURRENCY, snapshot)) : null,
     };
   }
 

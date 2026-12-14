@@ -190,6 +190,23 @@ export interface PendingFeeView {
   amount: string;
 }
 
+/** Resumen de la tarjeta para su próxima fecha de pago, como el extracto del banco. */
+export interface CardStatementView {
+  dueDate: string;
+  /** Periodo facturado; null si la tarjeta no tiene día de corte. */
+  period: { from: string; to: string } | null;
+  installments: string;
+  interest: string;
+  fees: string;
+  commissions: string;
+  /** Capital de esas cuotas que ya se pagó por adelantado: resta. */
+  advance: string;
+  /** installments + interest + fees + commissions − advance. */
+  minimumPayment: string;
+  /** Lo más que se puede pagar hoy. */
+  totalPayment: string;
+}
+
 export interface CardView {
   id: string;
   name: string;
@@ -218,6 +235,8 @@ export interface CardView {
   lastCardPayment: { id: string; total: string; paidOn: string } | null;
   /** Hoy hay algo que se pueda pagar (el máximo del día es mayor que 0). Un manejo futuro se lista, pero no cuenta. */
   payable: boolean;
+  /** Extracto de la próxima fecha de pago; null cuando no hay nada que pagar (`payable` es false). */
+  statement: CardStatementView | null;
 }
 
 /** Qué cuotas de manejo sin pagar desaparecen o cambian si se hace un cambio. */

@@ -6,6 +6,7 @@ import type { CardsApi } from '../lib/cards';
 import { formatDueDate, formatMoneyCompact, formatMonthLong } from '../lib/format';
 import type { Account, CardView, PurchaseView } from '../lib/types';
 import { ConfirmPanel, FeeAwareConfirmPanel } from './CardPanels';
+import { CardStatement } from './CardStatement';
 import styles from './CreditCards.module.css';
 import ui from './ui.module.css';
 
@@ -137,6 +138,7 @@ function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEdit
         <p className={styles.next}>{nextLine(card, today)}</p>
         {BigInt(card.overdue) > 0n && <p className={`${styles.warning} ${styles.overdue}`}>Vencido {formatMoneyCompact(card.overdue)}</p>}
       </div>
+      {card.statement && <CardStatement cardName={card.name} statement={card.statement} today={today} />}
       {card.cutDay === null && (
         <div className={styles.cutNotice}>
           <p className={styles.warning}>Agrega el día de corte para que las fechas de tus cuotas salgan exactas.</p>

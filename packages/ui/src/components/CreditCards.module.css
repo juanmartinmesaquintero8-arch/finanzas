@@ -38,6 +38,53 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Extracto: líneas que suman el pago mínimo, y los dos totales destacados bajo su propia línea. */
+.statement {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.statementDue {
+  font-weight: 700;
+}
+
+.statementList {
+  margin: 0;
+}
+
+/* Si la etiqueta y un valor muy largo no caben juntos, el valor baja entero a su propia línea. */
+.statementRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  column-gap: 12px;
+  padding: 4px 0;
+}
+
+.statementRow dd {
+  margin: 0 0 0 auto;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.statementTotal,
+.statementTotal dd {
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.statementRow:not(.statementTotal) + .statementTotal {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
 .rows {
   list-style: none;
   margin: 0;
