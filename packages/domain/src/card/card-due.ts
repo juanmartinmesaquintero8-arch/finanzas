@@ -2,16 +2,17 @@ import { Money } from '../money/money';
 import { Commitment } from '../projection/projection-engine';
 import { startOfDayUTC } from '../shared/date';
 import { assertDomain } from '../shared/domain-validation.error';
-import { dateInMonth } from './billing-cycle';
+import { isBilled, nextPaymentDate } from './billing-cycle';
 import { CardPayment } from './card-payment';
 import { CardPurchase } from './card-purchase';
-import { cardFeesDue, monthInWords } from './card-commitments';
+import { cardFeesDue, commissionCommitment, monthInWords } from './card-commitments';
+import { commissionLeft, commissionParts } from './commission';
 import { CreditCard, YearMonth } from './credit-card';
 import { computeSchedule, purchaseSchedule, ScheduledInstallment } from './purchase-schedule';
 
 /** Algo que se debe hoy en una tarjeta, ya sin lo pagado. */
 export interface DueItem {
-  kind: 'FEE' | 'INTEREST' | 'CAPITAL';
+  kind: 'FEE' | 'COMMISSION' | 'INTEREST' | 'CAPITAL';
   purchaseId?: string;
   number?: number;
   month?: YearMonth;
@@ -21,25 +22,45 @@ export interface DueItem {
   overdue: boolean;
 }
 
+/** Cuota fuera de lo debido que puede recibir adelanto. */
+export interface AdvanceRow extends ScheduledInstallment {
+  /** Interés que falta si su corte ya pasó (ya está fijado); cero si el corte aún no llega (pagar antes lo baja). */
+  fixedInterest: Money;
+}
+
 /** Estado de una compra abierta para repartir un pago. */
 export interface PurchaseBalance {
   purchase: CardPurchase;
   schedule: ScheduledInstallment[];
   /** Capital que aún se debe (todas las cuotas). */
   pendingCapital: Money;
-  /** Capital que puede recibir plata de más: el pendiente menos el que ya está en lo debido. */
+  /** Capital que se puede adelantar: el pendiente menos el que ya está en lo debido (Σ del capital de `advanceRows`). */
   extraCapacity: Money;
+  /** Interés ya fijado (corte pasado) de cuotas que aún no entran en lo debido: Σ `fixedInterest` de `advanceRows`. */
+  unbilledInterest: Money;
+  /**
+   * Cuotas fuera de lo debido (aún no facturadas o de un periodo posterior) con capital por pagar o con interés
+   * ya fijado por pagar: las que recibe el adelanto.
+   */
+  advanceRows: AdvanceRow[];
+  /** Comisión que falta, facturada o no. */
+  commissionOwed: Money;
+  /** La parte de `commissionOwed` que aún no entra en `cardDue`. */
+  unbilledCommission: Money;
+}
+
+/** La tarjeta en un día: lo debido (`cardDue`) y el estado de cada compra abierta (`purchaseBalances`). */
+export interface CardSnapshot {
+  due: DueItem[];
+  balances: PurchaseBalance[];
+  /** Con qué se calculó (`day` en milisegundos UTC): quien lo reutiliza comprueba que sea lo mismo que le pasan. */
+  source: { card: CreditCard; purchases: readonly CardPurchase[]; payments: readonly CardPayment[]; day: number };
 }
 
 // Las tarjetas empiezan en 2000 como pronto (ver CreditCard), así que nada vence antes.
 const BEGINNING = new Date(Date.UTC(2000, 0, 1));
 
-/** Próxima fecha de pago: el día de pago (ajustado a fin de mes) de este mes si es hoy o después; si no, el del siguiente. */
-export function nextPaymentDate(on: Date, dueDay: number): Date {
-  const day = startOfDayUTC(on);
-  const thisMonth = dateInMonth(day.getUTCFullYear(), day.getUTCMonth(), dueDay);
-  return thisMonth.getTime() >= day.getTime() ? thisMonth : dateInMonth(day.getUTCFullYear(), day.getUTCMonth() + 1, dueDay);
-}
+export { isBilled, nextPaymentDate } from './billing-cycle';
 
 function cardPayments(card: CreditCard, payments: readonly CardPayment[]): CardPayment[] {
   return payments.filter((p) => p.cardId === card.id);
@@ -73,7 +94,7 @@ function pendingCapitalOf(schedule: readonly ScheduledInstallment[]): bigint {
 function installmentItems(purchase: CardPurchase, schedule: readonly ScheduledInstallment[], today: number, until: number): DueItem[] {
   const items: DueItem[] = [];
   for (const row of schedule) {
-    if (row.cutDate.getTime() >= today || row.dueDate.getTime() > until) continue;
+    if (!isBilled(row, today, until)) continue;
     const overdue = row.dueDate.getTime() < today;
     const interest = row.interestDue.subtract(row.interestPaid);
     const capital = row.capitalDue.subtract(row.capitalPaid);
@@ -84,9 +105,19 @@ function installmentItems(purchase: CardPurchase, schedule: readonly ScheduledIn
   return items;
 }
 
-const KIND_RANK: Record<DueItem['kind'], number> = { FEE: 0, INTEREST: 1, CAPITAL: 2 };
+/** La comisión que falta entra en lo debido cuando se factura la cuota 1; `item` es esa entrada. */
+function commissionDue(purchase: CardPurchase, schedule: readonly ScheduledInstallment[], owed: Money, today: number, until: number) {
+  const first = schedule.find((r) => r.number === 1);
+  const billed = owed.isPositive() && first !== undefined && isBilled(first, today, until);
+  const item: DueItem | undefined = billed
+    ? { kind: 'COMMISSION', purchaseId: purchase.id, dueDate: purchase.firstDueDate, amount: owed, overdue: purchase.firstDueDate.getTime() < today }
+    : undefined;
+  return { billed, item };
+}
 
-/** Orden del reparto: fecha; en la misma fecha manejo, interés, capital; luego la compra más antigua, su id y la cuota. */
+const KIND_RANK: Record<DueItem['kind'], number> = { FEE: 0, COMMISSION: 1, INTEREST: 2, CAPITAL: 3 };
+
+/** Orden del reparto: fecha; en la misma fecha manejo, comisión, interés, capital; luego la compra más antigua, su id y la cuota. */
 export function compareDue(purchaseDates: ReadonlyMap<string, number>) {
   return (a: DueItem, b: DueItem): number =>
     a.dueDate.getTime() - b.dueDate.getTime() ||
@@ -96,17 +127,36 @@ export function compareDue(purchaseDates: ReadonlyMap<string, number>) {
     (a.number ?? 0) - (b.number ?? 0);
 }
 
+/** Estado de una compra abierta a partir de sus cuotas y de la comisión que falta. */
+function balanceOf(purchase: CardPurchase, schedule: ScheduledInstallment[], owed: Money, commissionBilled: boolean, today: number, until: number): PurchaseBalance {
+  const currency = purchase.amount.currency;
+  const advanceRows: AdvanceRow[] = schedule
+    .filter((r) => !isBilled(r, today, until))
+    .map((r) => ({ ...r, fixedInterest: r.cutDate.getTime() < today ? r.interestDue.subtract(r.interestPaid) : Money.zero(currency) }))
+    .filter((r) => r.capitalDue.amount > r.capitalPaid.amount || r.fixedInterest.isPositive());
+  return {
+    purchase,
+    schedule,
+    pendingCapital: Money.of(pendingCapitalOf(schedule), currency),
+    extraCapacity: Money.of(pendingCapitalOf(advanceRows), currency),
+    unbilledInterest: Money.sum(advanceRows.map((r) => r.fixedInterest), currency),
+    advanceRows,
+    commissionOwed: owed,
+    unbilledCommission: commissionBilled ? Money.zero(currency) : owed,
+  };
+}
+
 /**
- * Lo que se debe en la tarjeta al día `on`: lo vencido (`dueDate < on`) y lo del periodo actual
- * (hasta la próxima fecha de pago inclusive), ya sin lo pagado, en el orden en que se reparte un pago.
- * Una cuota entra solo cuando su corte ya pasó: antes, su interés aún no está definido.
- * `on` debe ser el día calendario de Colombia (America/Bogota) como fecha UTC a medianoche.
+ * Lo debido y el estado de cada compra al día `on`, calculando las cuotas de cada compra una sola vez.
+ * Quien necesite varias cifras de la misma tarjeta el mismo día lo pide una vez y lo pasa a `maxPayment`,
+ * `cardStatement` y `paymentPreview`.
  */
-export function cardDue(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], on: Date): DueItem[] {
+export function cardSnapshot(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], on: Date): CardSnapshot {
   const today = startOfDayUTC(on).getTime();
-  const until = nextPaymentDate(on, card.dueDay);
+  const untilDate = nextPaymentDate(on, card.dueDay);
+  const until = untilDate.getTime();
   const own = cardPayments(card, payments);
-  const items: DueItem[] = feesOwed(card, purchases, own, until).map((fee) => ({
+  const due: DueItem[] = feesOwed(card, purchases, own, untilDate).map((fee) => ({
     kind: 'FEE',
     month: fee.month,
     dueDate: fee.dueDate,
@@ -114,39 +164,81 @@ export function cardDue(card: CreditCard, purchases: readonly CardPurchase[], pa
     overdue: fee.dueDate.getTime() < today,
   }));
   const open = openPurchases(card.id, purchases);
-  for (const purchase of open) items.push(...installmentItems(purchase, purchaseSchedule(purchase, own, card.cutDay, on), today, until.getTime()));
-  return items.sort(compareDue(new Map(open.map((p) => [p.id, p.purchaseDate.getTime()]))));
+  const commissions = commissionParts(own);
+  const balances = open.map((purchase) => {
+    const schedule = purchaseSchedule(purchase, own, card.cutDay, on, card.dueDay);
+    const owed = commissionLeft(purchase, commissions.get(purchase.id));
+    const { billed, item } = commissionDue(purchase, schedule, owed, today, until);
+    if (item) due.push(item);
+    due.push(...installmentItems(purchase, schedule, today, until));
+    return balanceOf(purchase, schedule, owed, billed, today, until);
+  });
+  due.sort(compareDue(new Map(open.map((p) => [p.id, p.purchaseDate.getTime()]))));
+  return { due, balances, source: { card, purchases, payments, day: today } };
 }
 
-/** Compras abiertas de la tarjeta con su estado y el capital que puede recibir plata de más. */
+/**
+ * El `snapshot` recibido o, si no hay, uno nuevo. Uno de otra tarjeta, otras listas u otro día daría cifras equivocadas
+ * sin avisar: es un error de programación, no del usuario, y por eso no es un `DomainValidationError`.
+ * Las listas se comparan por referencia, sin recorrerlas: no se deben modificar después de calcular el `snapshot`.
+ */
+export function snapshotFor(
+  card: CreditCard,
+  purchases: readonly CardPurchase[],
+  payments: readonly CardPayment[],
+  on: Date,
+  snapshot?: CardSnapshot,
+): CardSnapshot {
+  if (!snapshot) return cardSnapshot(card, purchases, payments, on);
+  const { source } = snapshot;
+  if (source.card !== card || source.purchases !== purchases || source.payments !== payments || source.day !== startOfDayUTC(on).getTime()) {
+    throw new Error('El cardSnapshot se calculó con otra tarjeta, otras compras, otros pagos u otro día.');
+  }
+  return snapshot;
+}
+
+/**
+ * Lo que se debe en la tarjeta al día `on`: lo vencido (`dueDate < on`) y lo del periodo actual
+ * (hasta la próxima fecha de pago inclusive), ya sin lo pagado, en el orden en que se reparte un pago.
+ * Una cuota entra solo cuando su corte ya pasó: antes, su interés aún no está definido.
+ * `on` debe ser el día calendario de Colombia (America/Bogota) como fecha UTC a medianoche.
+ */
+export function cardDue(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], on: Date): DueItem[] {
+  return cardSnapshot(card, purchases, payments, on).due;
+}
+
+/** Compras abiertas de la tarjeta con su estado, la comisión que falta y las cuotas que se pueden adelantar. */
 export function purchaseBalances(
   card: CreditCard,
   purchases: readonly CardPurchase[],
   payments: readonly CardPayment[],
   on: Date,
 ): PurchaseBalance[] {
-  const own = cardPayments(card, payments);
-  const today = startOfDayUTC(on).getTime();
-  const until = nextPaymentDate(on, card.dueDay).getTime();
-  return openPurchases(card.id, purchases).map((purchase) => {
-    const currency = purchase.amount.currency;
-    const schedule = purchaseSchedule(purchase, own, card.cutDay, on);
-    const pending = pendingCapitalOf(schedule);
-    const inDue = installmentItems(purchase, schedule, today, until)
-      .filter((i) => i.kind === 'CAPITAL')
-      .reduce((a, i) => a + i.amount.amount, 0n);
-    return { purchase, schedule, pendingCapital: Money.of(pending, currency), extraCapacity: Money.of(pending - inDue, currency) };
-  });
+  return cardSnapshot(card, purchases, payments, on).balances;
+}
+
+/** Lo que una compra permite pagar además de lo debido: comisión no facturada, interés ya fijado no facturado y capital por adelantar. */
+export function beyondDue(b: PurchaseBalance): Money[] {
+  return [b.unbilledCommission, b.unbilledInterest, b.extraCapacity];
 }
 
 /**
- * Lo más que se puede pagar hoy = lo vencido y del periodo (`cardDue`) + todo el capital pendiente que no está en eso.
- * Como solo entran cuotas ya facturadas, equivale a liquidar hoy: capital restante más el interés de la cuota
- * ya facturada; una cuota aún sin corte no suma interés porque pagarla antes del corte lo deja en cero.
+ * Lo más que se puede pagar hoy = lo vencido y del periodo (`cardDue`) + lo que cada compra permite además (`beyondDue`).
+ * Equivale a liquidar hoy: capital restante más el interés ya fijado (corte pasado), facturado o no;
+ * una cuota aún sin corte no suma interés porque pagarla antes del corte lo deja en cero.
+ * `snapshot`: el `cardSnapshot` de estos mismos datos, si ya se tiene; falla si es de otros.
  */
-export function maxPayment(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], on: Date, currency = 'COP'): Money {
-  const due = cardDue(card, purchases, payments, on).map((i) => i.amount);
-  const extra = purchaseBalances(card, purchases, payments, on).map((b) => b.extraCapacity);
+export function maxPayment(
+  card: CreditCard,
+  purchases: readonly CardPurchase[],
+  payments: readonly CardPayment[],
+  on: Date,
+  currency = 'COP',
+  snapshot?: CardSnapshot,
+): Money {
+  const { due: items, balances } = snapshotFor(card, purchases, payments, on, snapshot);
+  const due = items.map((i) => i.amount);
+  const extra = balances.flatMap(beyondDue);
   return Money.sum([...due, ...extra], due[0]?.currency ?? extra[0]?.currency ?? currency);
 }
 
@@ -186,13 +278,22 @@ export function cardCommitmentsWithPayments(
   const fromDay = startOfDayUTC(from);
   const toTime = startOfDayUTC(to).getTime();
   const clamp = (date: Date): Date => (date.getTime() < fromDay.getTime() ? fromDay : date);
-  const cardsById = new Map(cards.map((c) => [c.id, c]));
+  const cardsById = new Map(
+    cards.map((card) => {
+      const own = cardPayments(card, payments);
+      return [card.id, { card, own, commissions: commissionParts(own) }];
+    }),
+  );
   const out: Commitment[] = [];
 
   for (const purchase of purchases) {
-    const card = cardsById.get(purchase.cardId);
-    if (!card || purchase.isClosed) continue;
-    const schedule = purchaseSchedule(purchase, cardPayments(card, payments), card.cutDay, from);
+    const entry = cardsById.get(purchase.cardId);
+    if (!entry || purchase.isClosed) continue;
+    const { card, own, commissions } = entry;
+    // Se calcula para toda compra abierta: así la validación detecta comisiones pagadas de más.
+    const commission = commissionCommitment(purchase, card, commissionLeft(purchase, commissions.get(purchase.id)), clamp, toTime);
+    if (commission) out.push(commission);
+    const schedule = purchaseSchedule(purchase, own, card.cutDay, from, card.dueDay);
     const last = schedule[schedule.length - 1]?.number ?? purchase.installments;
     for (const row of schedule) {
       if (row.dueDate.getTime() > toTime || row.remaining.isZero()) continue;
@@ -208,7 +309,7 @@ export function cardCommitmentsWithPayments(
   }
 
   for (const card of cards) {
-    for (const fee of feesOwed(card, purchases, cardPayments(card, payments), to)) {
+    for (const fee of feesOwed(card, purchases, cardsById.get(card.id)!.own, to)) {
       out.push({
         scheduledExpenseId: card.id,
         kind: 'CARD_FEE',

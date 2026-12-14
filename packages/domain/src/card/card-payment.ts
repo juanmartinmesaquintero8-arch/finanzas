@@ -10,6 +10,8 @@ export type ExtraMode = 'SHORTEN' | 'LOWER';
 export type Allocation =
   | { kind: 'INSTALLMENT'; purchaseId: string; number: number; interest: Money; capital: Money }
   | { kind: 'EXTRA'; purchaseId: string; capital: Money }
+  /** Comisión de una compra (p. ej. avance); no cambia sus cuotas. */
+  | { kind: 'COMMISSION'; purchaseId: string; amount: Money }
   | { kind: 'FEE'; month: YearMonth; amount: Money };
 
 export interface CardPaymentProps {
@@ -45,6 +47,8 @@ function assertAllocation(a: Allocation): void {
     assertDomain(!a.interest.isNegative() && !a.capital.isNegative() && allocationAmount(a).isPositive(), positive);
   } else if (a.kind === 'EXTRA') {
     assertDomain(a.capital.isPositive(), positive);
+  } else if (a.kind === 'COMMISSION') {
+    assertDomain(a.amount.isPositive(), positive);
   } else {
     assertDomain(YEAR_MONTH.test(a.month), 'El mes de manejo debe tener formato AAAA-MM');
     assertDomain(a.amount.isPositive(), positive);

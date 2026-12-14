@@ -1,7 +1,7 @@
 import { Money } from '../money/money';
 import { addDaysUTC, startOfDayUTC } from '../shared/date';
 import { assertDomain } from '../shared/domain-validation.error';
-import { cutBefore } from './billing-cycle';
+import { cutBefore, isBilled, nextPaymentDate } from './billing-cycle';
 import { lowerCapitals, shortenCapitals } from './capital-recalc';
 import { CardPayment, ExtraMode } from './card-payment';
 import { CardPurchase } from './card-purchase';
@@ -19,6 +19,8 @@ export interface ScheduledInstallment {
   interestPaid: Money;
   /** (capitalDue + interestDue) − (capitalPaid + interestPaid), nunca negativo. */
   remaining: Money;
+  /** Parte de `capitalPaid` pagada cuando la cuota aún no estaba facturada (`isBilled` falso el día del pago): adelanto. */
+  capitalAdvanced: Money;
 }
 
 const time = (date: Date): number => startOfDayUTC(date).getTime();
@@ -45,6 +47,7 @@ interface Row {
   interestDue: bigint;
   capitalPaid: bigint;
   interestPaid: bigint;
+  capitalAdvanced: bigint;
   exists: boolean;
   touched: boolean;
 }
@@ -88,6 +91,8 @@ function applyExtra(rows: Row[], extra: bigint, mode: ExtraMode | undefined, due
  * - `on` (hoy, día calendario de Colombia): las cuotas cuyo corte es hoy o después, y aún no fijadas por un pago
  *   posterior, se proyectan suponiendo que lo anterior se paga a tiempo. Sin `on` no se proyecta.
  * - Plata de más: recálculo SHORTEN o LOWER de las cuotas que siguen, en orden de `seq`; las fechas no cambian.
+ * - `capitalAdvanced`: capital pagado a una cuota que el día del pago no estaba facturada (`isBilled` con la próxima
+ *   fecha de pago según `dueDay`, el de la tarjeta; sin él, el día de pago de la compra). Es la misma regla del reparto.
  * Sin pagos, o pagando cada cuota completa en su fecha, es idéntico a `buildInstallmentPlan`.
  * Uso interno del paquete (no se exporta): fuera de él se usa `purchaseSchedule`, que exige `on`.
  * Sin `on` solo sirve para el capital, que no depende de la proyección.
@@ -97,8 +102,11 @@ export function computeSchedule(
   payments: readonly CardPayment[],
   cutDay?: number,
   on?: Date,
+  dueDay?: number,
 ): ScheduledInstallment[] {
   const plan = buildInstallmentPlan(purchase);
+  // Día de pago para decidir si una cuota ya estaba facturada al pagarla: el de la tarjeta; si no se da, el de la compra.
+  const payDay = dueDay ?? purchase.dueDayAnchor ?? purchase.firstDueDate.getUTCDate();
   const currency = purchase.amount.currency;
   const inherited = purchase.paidInstallments;
   const own = sortedBySeq(payments).filter((p) => p.allocations.some((a) => a.kind !== 'FEE' && a.purchaseId === purchase.id));
@@ -111,6 +119,7 @@ export function computeSchedule(
       interestDue: inst.interest.amount,
       capitalPaid: paid ? inst.capital.amount : 0n,
       interestPaid: paid ? inst.interest.amount : 0n,
+      capitalAdvanced: 0n,
       exists: !purchase.isClosed || paid,
       touched: paid,
     };
@@ -151,10 +160,11 @@ export function computeSchedule(
 
   for (const payment of own) {
     const paidOn = time(payment.paidOn);
+    const until = nextPaymentDate(payment.paidOn, payDay).getTime();
     freezeThrough(paidOn);
     let extra = 0n;
     for (const a of payment.allocations) {
-      if (a.kind === 'FEE' || a.purchaseId !== purchase.id) continue;
+      if (a.kind === 'FEE' || a.kind === 'COMMISSION' || a.purchaseId !== purchase.id) continue;
       if (a.kind === 'EXTRA') {
         extra += a.capital.amount;
         continue;
@@ -163,6 +173,9 @@ export function computeSchedule(
       assertDomain(a.number > inherited && row !== undefined && row.exists, 'La cuota indicada no es válida');
       row.capitalPaid += a.capital.amount;
       row.interestPaid += a.interest.amount;
+      if (!isBilled({ cutDate: cuts[a.number - 1], dueDate: plan[a.number - 1].dueDate }, paidOn, until)) {
+        row.capitalAdvanced += a.capital.amount;
+      }
       row.touched = true;
       assertDomain(row.capitalPaid <= row.capitalDue, 'El pago supera el capital de la cuota');
       capitalPaid += a.capital.amount;
@@ -188,6 +201,7 @@ export function computeSchedule(
       capitalPaid: Money.of(row.capitalPaid, currency),
       interestPaid: Money.of(row.interestPaid, currency),
       remaining: Money.of(remaining > 0n ? remaining : 0n, currency),
+      capitalAdvanced: Money.of(row.capitalAdvanced, currency),
     });
   });
   return out;
@@ -196,6 +210,7 @@ export function computeSchedule(
 /**
  * Cuotas de una compra con los pagos aplicados, al día `on` (hoy, día calendario de Colombia como fecha UTC
  * a medianoche). `on` es obligatorio: sin él, los intereses de las cuotas aún sin corte no se proyectan.
+ * `dueDay`, el día de pago de la tarjeta, también: con el de la compra se podría contar mal el adelanto.
  * Las reglas están en `computeSchedule`.
  */
 export function purchaseSchedule(
@@ -203,7 +218,8 @@ export function purchaseSchedule(
   payments: readonly CardPayment[],
   cutDay: number | undefined,
   on: Date,
+  dueDay: number,
 ): ScheduledInstallment[] {
   assertDomain(on instanceof Date && !Number.isNaN(on.getTime()), 'Falta el día de hoy para calcular las cuotas');
-  return computeSchedule(purchase, payments, cutDay, on);
+  return computeSchedule(purchase, payments, cutDay, on, dueDay);
 }

@@ -126,3 +126,29 @@ describe('CardPurchase', () => {
     expect(CardPurchase.create(p.toProps()).toProps()).toEqual(p.toProps());
   });
 });
+
+describe('CardPurchase comisión', () => {
+  const make = (o: Partial<Parameters<typeof CardPurchase.create>[0]> = {}) => CardPurchase.create({ ...base, ...o });
+
+  it('por defecto vale 0 en la moneda de la compra', () => {
+    expect(make().commission.amount).toBe(0n);
+    expect(make().commission.currency).toBe('COP');
+  });
+
+  it('acepta 5.000 y hasta el monto; rechaza negativa o mayor que el monto', () => {
+    expect(make({ commission: cop(5_000) }).commission.amount).toBe(5_000n);
+    expect(make({ amount: cop(1_000), commission: cop(1_000) }).commission.amount).toBe(1_000n);
+    expect(() => make({ commission: cop(-1) })).toThrow('La comisión no puede ser negativa');
+    expect(() => make({ amount: cop(1_000), commission: cop(1_001) })).toThrow(
+      'La comisión no puede ser mayor que el monto de la compra',
+    );
+  });
+
+  it('se conserva en markPaid, undoLastPayment, close y toProps (no se pierde al guardar)', () => {
+    const p = make({ commission: cop(5_000) });
+    expect(p.markPaid(1).commission.amount).toBe(5_000n);
+    expect(p.markPaid(1).undoLastPayment().commission.amount).toBe(5_000n);
+    expect(p.close(d('2026-12-01')).commission.amount).toBe(5_000n);
+    expect(CardPurchase.create(p.toProps()).commission.amount).toBe(5_000n);
+  });
+});

@@ -88,6 +88,29 @@ describe('repositorios de tarjetas y compras', () => {
   });
 });
 
+describe('comisión de la compra', () => {
+  it('guarda y recupera la comisión; sin comisión guarda null', async () => {
+    const repo = new IdbCardPurchaseRepository(db);
+    await repo.save(purchase({ commission: cop(5_000n) }));
+    await repo.save(purchase({ id: 'p2' }));
+    expect((await db.get('cardPurchases', 'p1'))!.commission).toBe('5000');
+    expect((await db.get('cardPurchases', 'p2'))!.commission).toBeNull();
+    expect((await repo.findById('p1'))!.commission.amount).toBe(5_000n);
+    expect((await repo.findById('p2'))!.commission.amount).toBe(0n);
+  });
+
+  it('una fila vieja sin el campo commission se lee con comisión 0', async () => {
+    const legacy: StoredCardPurchase = {
+      id: 'old', cardId: 'c1', description: 'Viejo', category: null, amount: '100', currency: 'COP', installments: 1,
+      purchaseDate: '2026-03-01T00:00:00.000Z', firstDueDate: '2026-04-15T00:00:00.000Z', monthlyRatePpm: 0, paidInstallments: 0, closedOn: null,
+    };
+    await db.put('cardPurchases', legacy);
+    const found = (await new IdbCardPurchaseRepository(db).findById('old'))!;
+    expect(found.commission.amount).toBe(0n);
+    expect(found.commission.currency).toBe('COP');
+  });
+});
+
 describe('writeCardPayment: el pago es todo o nada', () => {
   it('guarda los movimientos y la compra juntos', async () => {
     const store = new IdbLedgerStore(db);

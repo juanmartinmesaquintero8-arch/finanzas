@@ -77,6 +77,15 @@ describe('mappers de pagos de tarjeta', () => {
     expect(toCardPayment(row)).toEqual(p);
   });
 
+  it('un pago con parte COMMISSION se guarda y se lee igual', () => {
+    const p = payment('x3', 1, { total: cop(5_000), allocations: [{ kind: 'COMMISSION', purchaseId: 'p1', amount: cop(5_000) }], extraMode: undefined });
+    const row = toStoredCardPayment(p);
+    expect(row.allocations).toEqual([{ kind: 'COMMISSION', purchaseId: 'p1', amount: '5000' }]);
+    const back = toCardPayment(row);
+    expect(back.allocations[0]).toEqual({ kind: 'COMMISSION', purchaseId: 'p1', amount: cop(5_000) });
+    expect(back).toEqual(p);
+  });
+
   it('sin plata de más guarda el modo como null y lo lee como ausente', () => {
     const p = payment('x2', 1, { total: cop(18_000), allocations: [allocations[0]!], extraMode: undefined });
     expect(toStoredCardPayment(p).extraMode).toBeNull();
@@ -272,6 +281,24 @@ describe('writeCardPaymentEvent: la tarjeta y sus compras siguen como en el desg
     await db.put('cardPurchases', toStoredCardPurchase(nevera()));
     const p = payment('x1', 1);
     expect(await new IdbLedgerStore(db).writeCardPaymentEvent(0, p, movementsOf(p), [nevera()])).toBe('written');
+  });
+
+  it('si la compra guardada no tiene comisión y la esperada sí, responde "changed"', async () => {
+    await db.put('cardPurchases', toStoredCardPurchase(nevera()));
+    const p = payment('x1', 1);
+    expect(await new IdbLedgerStore(db).writeCardPaymentEvent(0, p, movementsOf(p), [nevera({ commission: cop(5_000) })])).toBe('changed');
+    expect(await db.count('cardPayments')).toBe(0);
+  });
+
+  it('si la comisión de una compra cambió entre el cálculo y la escritura, responde "changed"', async () => {
+    await db.put('cardPurchases', toStoredCardPurchase(nevera({ commission: cop(5_000) })));
+    const p = payment('x1', 1);
+    const store = new IdbLedgerStore(db);
+    expect(await store.writeCardPaymentEvent(0, p, movementsOf(p), [nevera()])).toBe('changed');
+    expect(await store.writeCardPaymentEvent(0, p, movementsOf(p), [nevera({ commission: cop(4_000) })])).toBe('changed');
+    expect(await db.count('cardPayments')).toBe(0);
+    expect(await db.count('transactions')).toBe(0);
+    expect(await store.writeCardPaymentEvent(0, p, movementsOf(p), [nevera({ commission: cop(5_000) })])).toBe('written');
   });
 
   it('si la tarjeta se borró entretanto, no escribe nada', async () => {

@@ -1,5 +1,5 @@
 import type { ActionResult } from './action-result';
-import { formatDueDate, formatMoneyCompact, monthName, parseAmountInput } from './format';
+import { addMonthsISO, formatDueDate, formatMoneyCompact, parseAmountInput } from './format';
 import type {
   CardFeeKind,
   CardInput,
@@ -8,8 +8,10 @@ import type {
   CardPaymentPreviewInput,
   CardPaymentPreviewResult,
   CardPaymentShortcuts,
+  CardStatementView,
   CardView,
   FeeImpact,
+  InstallmentView,
   PurchaseInput,
   PurchasePreview,
   PurchasePreviewResult,
@@ -120,10 +122,18 @@ export interface PurchaseFormValues {
   category: string;
   paidText: string;
   withoutInterest: boolean;
+  isAdvance: boolean;
+  /** Solo cuenta si es un avance. */
+  commissionText: string;
 }
 
 export function installmentsOf(choice: string, otherText: string): number | null {
   return choice === 'Otro' ? wholeIn(otherText, 1, MAX_INSTALLMENTS) : wholeIn(choice, 1, MAX_INSTALLMENTS);
+}
+
+/** La comisión escrita, en pesos: 0 vale como «sin comisión»; null si el campo está vacío. */
+function commissionOf(text: string): string | null {
+  return /\d/.test(text) ? (parseAmountInput(text) ?? '0') : null;
 }
 
 export function validatePurchaseForm(v: PurchaseFormValues): ValidationResult<PurchaseInput> {
@@ -139,12 +149,16 @@ export function validatePurchaseForm(v: PurchaseFormValues): ValidationResult<Pu
   else if (v.purchaseDate && v.firstDueDate < v.purchaseDate) errors.firstDueDate = 'La primera cuota no puede ser antes de la compra.';
   const paid = v.paidText.trim() === '' ? 0 : wholeIn(v.paidText, 0, MAX_INSTALLMENTS);
   if (paid === null || (installments !== null && paid > installments)) errors.paid = 'Las cuotas ya pagadas no pueden ser más que el total de cuotas.';
+  const commission = v.isAdvance ? commissionOf(v.commissionText) : undefined;
+  if (commission === null) errors.commission = 'Escribe la comisión del avance.';
+  else if (commission && amount && BigInt(commission) > BigInt(amount)) errors.commission = 'La comisión no puede ser mayor que el monto.';
   if (Object.keys(errors).length > 0 || !amount || installments === null) return { ok: false, errors };
   const value: PurchaseInput = { cardId: v.cardId, description: v.description.trim(), amount, installments, purchaseDate: v.purchaseDate, firstDueDate: v.firstDueDate };
   const category = v.category.trim();
   if (category) value.category = category;
   if (paid) value.paidInstallments = paid;
   if (v.withoutInterest) value.withoutInterest = true;
+  if (commission) value.commission = commission;
   return { ok: true, value };
 }
 
@@ -164,22 +178,59 @@ export function feeImpactText(impact: FeeImpact): string | null {
   return parts.length > 0 ? parts.join(' ') : null;
 }
 
-const money = formatMoneyCompact;
-const at = (i: { total: string; dueDate: string }, today: string) => `${money(i.total)} el ${formatDueDate(i.dueDate, today)}`;
+/** Una línea del extracto; `negative` si resta. */
+export interface StatementLine {
+  label: string;
+  amount: string;
+  negative?: true;
+}
 
-/** El párrafo de la confirmación. Si ya hay cuotas pagadas habla solo de lo que falta. */
+/** Las líneas que forman el pago mínimo, en el orden del extracto y sin las que están en cero. */
+export function statementLines(s: CardStatementView): StatementLine[] {
+  const lines: StatementLine[] = [
+    { label: 'Cuotas del mes', amount: s.installments },
+    { label: 'Intereses', amount: s.interest },
+    { label: 'Cuota de manejo', amount: s.fees },
+    { label: 'Comisiones', amount: s.commissions },
+    { label: 'Adelanto aplicado', amount: s.advance, negative: true },
+  ];
+  return lines.filter((l) => BigInt(l.amount) !== 0n);
+}
+
+const money = formatMoneyCompact;
+
+/** Las cuotas de una compra nueva, solo su capital. La división exacta deja los pesos que sobran en la primera; las demás son iguales. */
+function installmentsText({ totalCount: n, installments }: PurchasePreview, on: (i: InstallmentView) => string): string {
+  const first = installments[0]!;
+  const last = installments[n - 1]!;
+  if (n === 1) return `Vas a pagar 1 cuota de ${money(first.capital)} el ${on(first)}.`;
+  if (first.capital === last.capital) return `Vas a pagar ${n} cuotas de ${money(first.capital)}: la primera el ${on(first)} y la última el ${on(last)}.`;
+  const rest = n === 2 ? `la última de ${money(last.capital)} el ${on(last)}` : `${n - 1} de ${money(last.capital)} hasta el ${on(last)}`;
+  return `Vas a pagar ${n} cuotas: la primera de ${money(first.capital)} el ${on(first)} y ${rest}.`;
+}
+
+/**
+ * El párrafo de la confirmación: cada cuota con solo su capital, y la comisión y los intereses aparte, de modo que
+ * lo que se lee suma el total. Si ya hay cuotas pagadas habla solo de lo que falta.
+ */
 export function purchaseSummary(p: PurchasePreview, today: string): string {
-  if (p.remainingCount === 0) return `Ya tienes pagadas las ${p.totalCount} cuotas. No queda nada por pagar.`;
-  const first = p.installments[0]!;
-  const last = p.installments[p.installments.length - 1]!;
+  const settled = BigInt(p.settledCommission) > 0n ? ` La comisión de ${money(p.settledCommission)} se da por pagada.` : '';
+  if (p.remainingCount === 0) return `Ya tienes pagadas las ${p.totalCount} cuotas. No queda nada por pagar.${settled}`;
+  const on = (i: InstallmentView) => formatDueDate(i.dueDate, today);
   if (p.remainingCount < p.totalCount) {
-    const totals = `Intereses por pagar: ${money(p.totalInterest)}. Total por pagar: ${money(p.totalToPay)}.`;
-    if (p.remainingCount === 1) return `Te falta 1 de ${p.totalCount} cuotas: ${at(first, today)}. ${totals}`;
-    return `Te faltan ${p.remainingCount} de ${p.totalCount} cuotas. La próxima: ${at(first, today)}. La última: ${at(last, today)}. ${totals}`;
+    const at = (i: InstallmentView) => `${money(i.capital)} el ${on(i)}`;
+    const first = p.installments[0]!;
+    const last = p.installments[p.installments.length - 1]!;
+    const interest = BigInt(p.totalInterest) > 0n ? `Intereses por pagar: ${money(p.totalInterest)}. ` : '';
+    const totals = `${interest}Total por pagar: ${money(p.totalToPay)}.${settled}`;
+    if (p.remainingCount === 1) return `Te falta 1 de ${p.totalCount} cuotas: ${at(first)}. ${totals}`;
+    return `Te faltan ${p.remainingCount} de ${p.totalCount} cuotas. La próxima: ${at(first)}. La última: ${at(last)}. ${totals}`;
   }
-  const totals = `Intereses en total: ${money(p.totalInterest)}. Total a pagar: ${money(p.totalToPay)}.`;
-  if (p.totalCount === 1) return `Vas a pagar 1 cuota: ${at(first, today)}. ${totals}`;
-  return `Vas a pagar ${p.totalCount} cuotas. La primera: ${at(first, today)}. La última: ${at(last, today)}. ${totals}`;
+  const single = p.totalCount === 1;
+  const sentences = [installmentsText(p, on)];
+  if (BigInt(p.commission) > 0n) sentences.push(`Comisión: ${money(p.commission)} con ${single ? 'esa' : 'la primera'} cuota.`);
+  if (BigInt(p.totalInterest) > 0n) sentences.push(`Intereses estimados: ${money(p.totalInterest)}, se cobran aparte${single ? '' : ' cada mes'}.`);
+  return [...sentences, `Total a pagar: ${money(p.totalToPay)}.`].join(' ');
 }
 
 /** Identificador de un pago único, creado al abrir el formulario: repetirlo no registra el pago dos veces. */
@@ -190,15 +241,32 @@ export function newPaymentId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** 'mayo de 2027' a partir de '2027-05-15'. */
-export function monthAndYear(day: string): string {
-  return `${monthName(day.slice(0, 7))} de ${day.slice(0, 4)}`;
+/** 'A', 'A y B' o 'A, B y C'. */
+function inWords(parts: readonly string[]): string {
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}`;
 }
 
 /**
- * Cómo quedaría la compra que sigue debiendo después de la plata de más (la elegida, o la siguiente si
- * la elegida queda pagada). null si con este pago no queda ninguna cuota: entonces no hay nada que elegir.
+ * La línea de una compra en el desglose, solo con las partes que recibe. Si sigue debiendo, su adelanto no se repite
+ * aquí: va en `advanceLine`, y así lo que se lee suma el pago. null si la compra solo recibe adelanto y sigue debiendo.
  */
-export function extraOutcome(preview: CardPaymentPreview): CardPaymentPreview['outcomes'][number] | null {
-  return preview.outcomes.find((o) => o.SHORTEN.remainingInstallments > 0 && o.SHORTEN.endDate !== null) ?? null;
+export function purchaseSplit(p: CardPaymentPreview['purchases'][number]): { label: string; text: string } | null {
+  const parts = [
+    { amount: p.capital, of: 'de capital' },
+    { amount: p.interest, of: 'de intereses' },
+    { amount: p.commission, of: 'de comisión' },
+  ].filter((part) => BigInt(part.amount) > 0n);
+  if (parts.length === 0) return null;
+  const split = inWords(parts.map((part) => `${money(part.amount)} ${part.of}`));
+  return { label: `${p.description}:`, text: p.paidOff ? `${split}. ${p.description} queda pagada.` : split };
+}
+
+/** El adelanto de las compras que siguen debiendo, en una línea; null si no hay. */
+export function advanceLine(p: CardPaymentPreview, today: string): string | null {
+  const first = p.advanceDueDates[0];
+  if (BigInt(p.advance) <= 0n || first === undefined) return null;
+  // «18 ene» basta si es el próximo 18 de enero; de ahí en adelante, o si ya pasó, la fecha lleva el año cuando no es el de hoy.
+  const isNext = first >= today && first < addMonthsISO(today, 12);
+  const date = formatDueDate(first, isNext ? first : today);
+  return `${money(p.advance)} quedan como adelanto ${p.advanceDueDates.length === 1 ? 'del pago del' : 'de los pagos desde el'} ${date}`;
 }

@@ -1,11 +1,11 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { CARD_CHANGED, type CardsApi } from '../lib/cards';
-import type { Account, CardPaymentInput, CardPaymentPreview, CardPaymentPreviewInput, CardView, PurchaseView } from '../lib/types';
+import { advanceLine, CARD_CHANGED, type CardsApi } from '../lib/cards';
+import type { Account, CardPaymentInput, CardPaymentPreview, CardView, PurchaseView } from '../lib/types';
 import { CardsScreen } from './CardsScreen';
 
-// Pantalla «Pagar tarjeta»: un pago por tarjeta, desglose antes de confirmar, la pregunta de la plata de más y deshacer.
+// Pantalla «Pagar tarjeta»: un pago por tarjeta, desglose antes de confirmar, el adelanto y deshacer.
 
 const TODAY = '2026-11-08';
 const cop = (amount: string) => ({ amount, currency: 'COP' });
@@ -29,7 +29,12 @@ const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
   dueDayAnchor: 15,
   paidCount: 3,
   installmentCount: 12,
-  next: { number: 4, dueDate: '2026-11-15', capital: '100000', interest: '18000', total: '118000' },
+  commission: '0',
+  commissionOwed: '0',
+  interestOwed: '0',
+  interestOverdue: '0',
+  locked: true,
+  next: { number: 4, dueDate: '2026-11-15', capital: '100000' },
   ...over,
 });
 
@@ -46,13 +51,23 @@ const card = (over: Partial<CardView> = {}): CardView => ({
   monthlyRatePpm: 20000,
   chargesInterest: true,
   debt: '900000',
-  next: { amount: '118000', date: '2026-11-15' },
   purchases: [purchase()],
   pendingFees: [{ month: '2026-10', dueDate: '2026-11-15', amount: '18000' }],
   lastPaidFeeMonth: '2026-09',
   overdue: '0',
   lastCardPayment: null,
   payable: true,
+  statement: {
+    dueDate: '2026-11-15',
+    period: { from: '2026-10-06', to: '2026-11-05', closed: true },
+    installments: '100000',
+    interest: '18000',
+    fees: '18000',
+    commissions: '0',
+    advance: '0',
+    minimumPayment: '136000',
+    totalPayment: '936000',
+  },
   ...over,
 });
 
@@ -60,44 +75,37 @@ const preview = (over: Partial<CardPaymentPreview> = {}): CardPaymentPreview => 
   total: '136000',
   max: '936000',
   fees: [{ month: '2026-10', amount: '18000' }],
-  purchases: [{ purchaseId: 'p1', description: 'Nevera', interest: '18000', capital: '100000', extraCapital: '0', paidOff: false }],
-  extraCapital: '0',
-  needsMode: false,
-  outcomes: [],
+  purchases: [{ purchaseId: 'p1', description: 'Nevera', commission: '0', interest: '18000', capital: '100000', advanceCapital: '0', paidOff: false }],
+  advance: '0',
+  advanceDueDates: [],
   pending: '0',
   dueSoon: null,
-  extraPurchaseId: null,
-  extraTargets: [],
   signature: 'firma-exacta',
   ...over,
 });
 
-/** Paga 336.000: lo del mes y 200.000 de más a la Nevera (la sugerida); con el Sofá elegido, a él. */
-function extraPreview(input: CardPaymentPreviewInput): CardPaymentPreview {
-  const toSofa = input.extraPurchaseId === 'p2';
-  return preview({
-    total: '336000',
-    purchases: toSofa
-      ? [
-          { purchaseId: 'p1', description: 'Nevera', interest: '18000', capital: '100000', extraCapital: '0', paidOff: false },
-          { purchaseId: 'p2', description: 'Sofá', interest: '0', capital: '0', extraCapital: '200000', paidOff: false },
-        ]
-      : [{ purchaseId: 'p1', description: 'Nevera', interest: '18000', capital: '100000', extraCapital: '200000', paidOff: false }],
-    extraCapital: '200000',
-    needsMode: true,
-    outcomes: [
-      toSofa
-        ? { purchaseId: 'p2', SHORTEN: { remainingInstallments: 2, nextInstallment: '100000', endDate: '2027-01-15' }, LOWER: { remainingInstallments: 4, nextInstallment: '50000', endDate: '2027-03-15' } }
-        : { purchaseId: 'p1', SHORTEN: { remainingInstallments: 6, nextInstallment: '118000', endDate: '2027-05-15' }, LOWER: { remainingInstallments: 8, nextInstallment: '91000', endDate: '2027-07-15' } },
-    ],
-    extraPurchaseId: toSofa ? 'p2' : 'p1',
-    extraTargets: [
-      { purchaseId: 'p1', description: 'Nevera' },
-      { purchaseId: 'p2', description: 'Sofá' },
-    ],
-    signature: toSofa ? 'firma-sofa' : 'firma-nevera',
-  });
-}
+type PurchaseLine = CardPaymentPreview['purchases'][number];
+const purchaseLine = (over: Partial<PurchaseLine>): PurchaseLine => ({
+  purchaseId: 'p1',
+  description: 'Nevera',
+  commission: '0',
+  interest: '0',
+  capital: '0',
+  advanceCapital: '0',
+  paidOff: false,
+  ...over,
+});
+
+/** Paga 336.000: lo del mes y 200.000 de adelanto de las próximas dos cuotas. */
+const withAdvance = preview({
+  total: '336000',
+  purchases: [purchaseLine({ interest: '18000', capital: '100000', advanceCapital: '200000' })],
+  advance: '200000',
+  advanceDueDates: ['2026-12-15', '2027-01-15'],
+  signature: 'firma-adelanto',
+});
+
+const shows = (p: CardPaymentPreview): Partial<CardsApi> => ({ previewCardPayment: vi.fn().mockResolvedValue({ ok: true, preview: p }) });
 
 function api(over: Partial<CardsApi> = {}): CardsApi {
   const ok = () => vi.fn().mockResolvedValue({ ok: true });
@@ -177,21 +185,20 @@ describe('la tarjeta en la lista', () => {
     expect(screen.queryByText(/^Vencido/)).toBeNull();
   });
 
-  it('la próxima cuota y las cuotas de cada compra salen del cálculo nuevo', () => {
-    const partial = purchase({ paidCount: 1, installmentCount: 10, next: { number: 2, dueDate: '2026-11-15', capital: '74000', interest: '0', total: '74000' } });
-    setup([card({ purchases: [partial], next: { amount: '74000', date: '2026-11-15' } })]);
+  it('una cuota pagada en parte muestra solo lo que falta de su capital', () => {
+    const partial = purchase({ paidCount: 1, installmentCount: 10, next: { number: 2, dueDate: '2026-11-15', capital: '74000' } });
+    setup([card({ purchases: [partial] })]);
     expect(screen.getByText('Pagadas 1 · faltan 9')).toBeInTheDocument();
-    expect(screen.getByText('Próxima: $74.000 el 15 nov')).toBeInTheDocument();
-    expect(screen.getByText('Próxima cuota $74.000 el 15 nov')).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'cuota 2 de 10 · $74.000 el 15 nov')).toBeInTheDocument();
   });
 
   it('sin deuda ni manejo no ofrece pagar', () => {
-    setup([card({ debt: '0', purchases: [], pendingFees: [], next: null, payable: false })]);
+    setup([card({ debt: '0', purchases: [], pendingFees: [], payable: false, statement: null })]);
     expect(screen.queryByRole('button', { name: /^Pagar tarjeta/ })).toBeNull();
   });
 
   it('solo un manejo futuro (después de la próxima fecha de pago): lo lista, pero no ofrece pagar', () => {
-    setup([card({ debt: '0', purchases: [], next: null, pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }], payable: false })]);
+    setup([card({ debt: '0', purchases: [], pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }], payable: false, statement: null })]);
     expect(screen.getByText('Manejo Visa Bancolombia (noviembre 2026)')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Pagar tarjeta/ })).toBeNull();
   });
@@ -203,16 +210,223 @@ describe('la tarjeta en la lista', () => {
 });
 
 describe('formulario «Pagar tarjeta»', () => {
-  it('atajos con los montos exactos, la cuenta de pago de la tarjeta y hoy', async () => {
-    const a = setup([card()], { paymentShortcuts: vi.fn().mockResolvedValue({ ok: true, thisMonth: '246000', max: '1224000' }) });
+  const chips = () => within(screen.getByRole('group', { name: 'Opciones de pago' })).getAllByRole('button');
+  const pressed = () => chips().filter((c) => c.getAttribute('aria-pressed') === 'true').map((c) => c.textContent);
+
+  it('abre con la cuenta de pago de la tarjeta, la fecha de hoy y ninguna opción elegida', async () => {
+    const a = setup();
     const amount = await openForm();
     expect(a.paymentShortcuts).toHaveBeenCalledWith('c1', TODAY);
-    await userEvent.click(await screen.findByRole('button', { name: /^Lo de este mes/ }));
-    expect(amount).toHaveValue('246.000');
-    await userEvent.click(screen.getByRole('button', { name: /^Todo/ }));
-    expect(amount).toHaveValue('1.224.000');
+    await screen.findByRole('button', { name: 'Otro valor' });
+    expect(amount).toHaveValue('');
+    expect(pressed()).toEqual([]);
     expect(within(screen.getByRole('radiogroup', { name: 'Se pagó desde' })).getByRole('radio', { name: 'Nu' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByLabelText('Fecha del pago')).toHaveValue(TODAY);
+  });
+
+  it('tres opciones: Pago mínimo y Pago total llenan el monto; Otro valor lo borra y enfoca el campo', async () => {
+    setup([card()], { paymentShortcuts: vi.fn().mockResolvedValue({ ok: true, thisMonth: '130000', max: '1005000' }) });
+    const amount = await openForm();
+    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo $130.000' }));
+    expect(amount).toHaveValue('130.000');
+    expect(pressed()).toEqual(['Pago mínimo$130.000']);
+    await userEvent.click(screen.getByRole('button', { name: 'Pago total $1.005.000' }));
+    expect(amount).toHaveValue('1.005.000');
+    expect(pressed()).toEqual(['Pago total$1.005.000']);
+    expect(amount).not.toHaveFocus();
+    await userEvent.click(screen.getByRole('button', { name: 'Otro valor' }));
+    expect(amount).toHaveValue('');
+    expect(amount).toHaveFocus();
+    expect(pressed()).toEqual(['Otro valor']);
+    expect(chips()).toHaveLength(3);
+  });
+
+  it('con el teclado también: se elige con Enter o espacio y se sigue escribiendo en el campo', async () => {
+    setup();
+    const amount = await openForm();
+    (await screen.findByRole('button', { name: 'Pago mínimo $136.000' })).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(amount).toHaveValue('136.000');
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Otro valor' })).toHaveFocus();
+    await userEvent.keyboard(' 50000');
+    expect(amount).toHaveValue('50.000');
+  });
+
+  it('al corregir el monto, la opción deja de verse elegida', async () => {
+    setup();
+    const amount = await openForm();
+    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo $136.000' }));
+    await userEvent.type(amount, '{Backspace}');
+    expect(amount).toHaveValue('13.600');
+    expect(pressed()).toEqual(['Otro valor']);
+  });
+
+  it('sin pago mínimo no se ofrece; quedan Pago total y Otro valor', async () => {
+    setup([card()], { paymentShortcuts: vi.fn().mockResolvedValue({ ok: true, thisMonth: '0', max: '1005000' }) });
+    await openForm();
+    await screen.findByRole('button', { name: 'Pago total $1.005.000' });
+    expect(chips().map((c) => c.textContent)).toEqual(['Pago total$1.005.000', 'Otro valor']);
+  });
+
+  it('si al cambiar la fecha el mínimo es otro, el monto escrito no cambia solo y ya no se ve elegido', async () => {
+    setup([card()], {
+      paymentShortcuts: vi.fn(async (_id: string, paidOn: string) => ({ ok: true as const, thisMonth: paidOn === TODAY ? '136000' : '118000', max: '936000' })),
+    });
+    const amount = await openForm();
+    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo $136.000' }));
+    fireEvent.change(screen.getByLabelText('Fecha del pago'), { target: { value: '2026-11-01' } });
+    await screen.findByRole('button', { name: 'Pago mínimo $118.000' });
+    expect(amount).toHaveValue('136.000');
+    expect(pressed()).toEqual([]);
+  });
+
+  describe('las opciones mientras llegan y cuando no se pueden dar', () => {
+    const options = () => screen.getByRole('group', { name: 'Opciones de pago' });
+    const BEFORE_LAST = 'La fecha del pago no puede ser anterior al último pago de esta tarjeta.';
+    const GENERAL = 'No pudimos calcular las opciones de pago.';
+    const good = { ok: true as const, thisMonth: '136000', max: '936000' };
+
+    it('mientras llegan: las tres ya ocupan su lugar, sin cifras que tocar, y se puede escribir otro valor', async () => {
+      let finish: (v: typeof good) => void = () => undefined;
+      setup([card()], { paymentShortcuts: vi.fn(() => new Promise<typeof good>((r) => (finish = r))) });
+      const amount = await openForm();
+      expect(options()).toHaveAttribute('aria-busy', 'true');
+      expect(screen.getByRole('button', { name: 'Pago mínimo' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Pago total' })).toBeDisabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: 'Otro valor' }));
+      expect(amount).toHaveFocus();
+      await act(async () => finish(good));
+      expect(options()).toHaveAttribute('aria-busy', 'false');
+      expect(chips().map((c) => c.textContent)).toEqual(['Pago mínimo$136.000', 'Pago total$936.000', 'Otro valor']);
+      expect(screen.getByRole('button', { name: 'Pago total $936.000' })).toBeEnabled();
+    });
+
+    it('fecha que no se permite: dice el motivo del servicio, deja escribir el monto y al corregir la fecha vuelven', async () => {
+      setup([card()], { paymentShortcuts: vi.fn(async (_id: string, paidOn: string) => (paidOn === TODAY ? good : { ok: false as const, error: BEFORE_LAST })) });
+      const amount = await openForm();
+      await screen.findByRole('button', { name: 'Pago total $936.000' });
+      const date = screen.getByLabelText('Fecha del pago');
+      fireEvent.change(date, { target: { value: '2026-11-01' } });
+      expect(await within(options()).findByRole('alert')).toHaveTextContent(BEFORE_LAST);
+      expect(within(options()).queryAllByRole('button')).toEqual([]);
+      await userEvent.type(amount, '50000');
+      expect(amount).toHaveValue('50.000');
+      expect(screen.getByRole('alert')).toHaveTextContent(BEFORE_LAST);
+      fireEvent.change(date, { target: { value: TODAY } });
+      expect(await screen.findByRole('button', { name: 'Pago total $936.000' })).toBeEnabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('si «Continuar» da el mismo motivo, no lo repite: lleva a donde ya está', async () => {
+      const refused = { ok: false as const, error: BEFORE_LAST };
+      const a = setup([card()], { paymentShortcuts: vi.fn().mockResolvedValue(refused), previewCardPayment: vi.fn().mockResolvedValue(refused) });
+      const amount = await openForm();
+      await screen.findByRole('alert');
+      await userEvent.type(amount, '50000');
+      await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+      await vi.waitFor(() => expect(options()).toHaveFocus());
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+      expect(amount).not.toHaveAttribute('aria-invalid');
+      expect(a.paymentShortcuts).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['el servicio no pudo leer', () => Promise.resolve({ ok: false as const, error: 'Ocurrió un error inesperado. Intenta de nuevo.', retry: true }), 'Ocurrió un error inesperado. Intenta de nuevo.'],
+      ['la llamada falla', () => Promise.reject(new Error('sin base')), GENERAL],
+    ])('%s: lo dice y «Reintentar» las vuelve a pedir sin perder el foco', async (_, fail, message) => {
+      const a = setup([card()], { paymentShortcuts: vi.fn().mockImplementationOnce(fail).mockResolvedValue(good) });
+      await openForm();
+      expect(await within(options()).findByRole('alert')).toHaveTextContent(message);
+      await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+      expect(await screen.findByRole('button', { name: 'Pago mínimo $136.000' })).toBeEnabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(options()).toHaveFocus();
+      expect(a.paymentShortcuts).toHaveBeenCalledTimes(2);
+    });
+
+    it('nada que pagar en esa fecha, o sin fecha: lo dice sin tono de error', async () => {
+      setup([card()], { paymentShortcuts: vi.fn().mockResolvedValue({ ok: true, thisMonth: '0', max: '0' }) });
+      await openForm();
+      expect(await within(options()).findByText('En esta fecha no hay nada que pagar.')).toBeInTheDocument();
+      expect(within(options()).queryAllByRole('button')).toEqual([]);
+      fireEvent.change(screen.getByLabelText('Fecha del pago'), { target: { value: '' } });
+      expect(within(options()).getByText('Elige la fecha del pago para ver las opciones.')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('mientras se escribe el año la fecha está sin completar: no avisa ni pide opciones; completa y no permitida sí dice el motivo', async () => {
+      const OUT_OF_RANGE = 'La fecha debe estar entre el año 2000 y el 2100.';
+      const a = setup([card()], { paymentShortcuts: vi.fn(async (_id: string, paidOn: string) => (paidOn === TODAY ? good : { ok: false as const, error: paidOn === '2101-04-10' ? OUT_OF_RANGE : BEFORE_LAST })) });
+      await openForm();
+      await screen.findByRole('button', { name: 'Pago total $936.000' });
+      const date = screen.getByLabelText('Fecha del pago');
+      for (const partial of ['0002-04-10', '0020-04-10', '0202-04-10']) {
+        fireEvent.change(date, { target: { value: partial } });
+        expect(await within(options()).findByText('Elige la fecha del pago para ver las opciones.')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).toBeNull();
+      }
+      expect(a.paymentShortcuts).toHaveBeenCalledTimes(1);
+      fireEvent.change(date, { target: { value: '2000-04-10' } });
+      expect(await within(options()).findByRole('alert')).toHaveTextContent(BEFORE_LAST);
+      fireEvent.change(date, { target: { value: '2101-04-10' } });
+      await vi.waitFor(() => expect(within(options()).getByRole('alert')).toHaveTextContent(OUT_OF_RANGE));
+    });
+
+    it('si el servicio rechaza el monto, las opciones se piden otra vez: «Pago total» no ofrece un valor viejo junto al máximo nuevo', async () => {
+      const paymentShortcuts = vi.fn().mockResolvedValueOnce({ ok: true, thisMonth: '136000', max: '1200000' }).mockResolvedValue({ ok: true, thisMonth: '0', max: '900000' });
+      setup([card()], { paymentShortcuts, previewCardPayment: vi.fn().mockResolvedValue({ ok: false, error: 'El máximo que puedes pagar es $900.000.' }) });
+      await openForm();
+      await userEvent.click(await screen.findByRole('button', { name: 'Pago total $1.200.000' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+      expect(await screen.findByRole('button', { name: 'Pago total $900.000' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Pago total $1.200.000' })).toBeNull();
+      expect(screen.getByRole('alert')).toHaveTextContent('El máximo que puedes pagar es $900.000.');
+      expect(pressed()).toEqual([]);
+    });
+  });
+
+  it('un desglose que llega después de cambiar el monto se descarta: nunca se confirma un valor viejo', async () => {
+    let finish: (v: { ok: true; preview: CardPaymentPreview }) => void = () => undefined;
+    const a = setup([card()], { previewCardPayment: vi.fn(() => new Promise<{ ok: true; preview: CardPaymentPreview }>((r) => (finish = r))) });
+    const amount = await openForm();
+    await userEvent.type(amount, '136000');
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    expect(screen.getByRole('button', { name: 'Calculando…' })).toBeDisabled();
+    await userEvent.type(amount, '0');
+    await act(async () => finish({ ok: true, preview: preview() }));
+    expect(amount).toHaveValue('1.360.000');
+    expect(screen.queryByRole('heading', { name: /^Así se reparte/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Continuar' })).toBeEnabled();
+    expect(a.payCard).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['la fecha', () => fireEvent.change(screen.getByLabelText('Fecha del pago'), { target: { value: '2026-11-01' } }), { amount: '136000', paidOn: '2026-11-01', fromAccountId: 'nu' }],
+    ['la cuenta', () => fireEvent.click(screen.getByRole('radio', { name: 'Bancolombia' })), { amount: '136000', paidOn: TODAY, fromAccountId: 'bc' }],
+  ])('un desglose que llega después de cambiar %s se descarta, y el siguiente se pide con lo nuevo', async (_, change, input) => {
+    let finish: (v: { ok: true; preview: CardPaymentPreview }) => void = () => undefined;
+    const a = setup([card()], { previewCardPayment: vi.fn(() => new Promise<{ ok: true; preview: CardPaymentPreview }>((r) => (finish = r))) });
+    await userEvent.type(await openForm(), '136000');
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    change();
+    await act(async () => finish({ ok: true, preview: preview() }));
+    expect(screen.queryByRole('heading', { name: /^Así se reparte/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    expect(a.previewCardPayment).toHaveBeenLastCalledWith('c1', input);
+  });
+
+  it('el aviso de un monto rechazado se quita al elegir otro', async () => {
+    setup([card()], { previewCardPayment: vi.fn().mockResolvedValue({ ok: false, error: 'El máximo que puedes pagar es $936.000.' }) });
+    const amount = await openForm();
+    await userEvent.type(amount, '999999');
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('El máximo que puedes pagar es $936.000.');
+    await userEvent.click(screen.getByRole('button', { name: 'Pago total $936.000' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(amount).not.toHaveAttribute('aria-invalid');
   });
 
   it('cambiar la fecha recalcula los atajos a ese día', async () => {
@@ -285,12 +499,13 @@ describe('formulario «Pagar tarjeta»', () => {
 });
 
 describe('desglose antes de confirmar', () => {
-  it('pago exacto: el reparto por manejo y por compra, sin pregunta', async () => {
+  it('pago exacto: el reparto por manejo y por compra, sin adelanto', async () => {
     setup();
     expect(await review('136000')).toHaveTextContent('Así se reparte tu pago de $136.000');
+    expect(screen.getByText('Desde Nu, el 8 nov')).toBeInTheDocument();
     expect(screen.getByText(line('Manejo octubre 2026: $18.000'))).toBeInTheDocument();
     expect(screen.getByText(line('Nevera: $100.000 de capital y $18.000 de intereses'))).toBeInTheDocument();
-    expect(screen.queryByText(/^Te sobran/)).toBeNull();
+    expect(screen.queryByText(/adelanto/)).toBeNull();
     expect(screen.queryByText(/^Queda vencido/)).toBeNull();
     expect(screen.queryByText(/^Te faltan/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Corregir' })).toBeInTheDocument();
@@ -313,71 +528,80 @@ describe('desglose antes de confirmar', () => {
   });
 
   it('la compra que queda pagada lo dice en su línea', async () => {
-    const paid = preview({ total: '918000', fees: [], purchases: [{ purchaseId: 'p1', description: 'Nevera', interest: '18000', capital: '900000', extraCapital: '0', paidOff: true }] });
+    const paid = preview({ total: '918000', fees: [], purchases: [purchaseLine({ interest: '18000', capital: '900000', paidOff: true })] });
     setup([card()], { previewCardPayment: vi.fn().mockResolvedValue({ ok: true, preview: paid }) });
     await review('918000');
     expect(screen.getByText(line('Nevera: $900.000 de capital y $18.000 de intereses. Nevera queda pagada.'))).toBeInTheDocument();
   });
 
-  it('si terminar antes no cambia la fecha, lo dice', async () => {
-    const same = (input: CardPaymentPreviewInput): CardPaymentPreview => {
-      const p = extraPreview(input);
-      const o = p.outcomes[0]!;
-      return { ...p, outcomes: [{ ...o, SHORTEN: { ...o.SHORTEN, endDate: o.LOWER.endDate } }] };
-    };
-    setup([card()], { previewCardPayment: vi.fn(async (_id: string, input: CardPaymentPreviewInput) => ({ ok: true as const, preview: same(input) })) });
+  it('el desglose no pregunta nada y dice el adelanto en una línea; la compra muestra solo lo que se debía', async () => {
+    setup([card()], shows(withAdvance));
     await review('336000');
-    expect(screen.getByRole('radio', { name: 'Terminar antes' })).toHaveAccessibleDescription('Nevera termina en la misma fecha, con una última cuota más pequeña.');
+    expect(screen.getByText(line('Nevera: $100.000 de capital y $18.000 de intereses'))).toBeInTheDocument();
+    expect(screen.getByText('$200.000 quedan como adelanto de los pagos desde el 15 dic')).toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Sí, registrar el pago', 'Corregir']);
   });
 
-  it('si la plata de más cierra la elegida y pasa a otra, una queda pagada y la otra dice su fecha', async () => {
-    const overflow = preview({
-      total: '1500000',
-      fees: [],
+  it('cada compra dice solo las partes que recibe, sin ceros ni «y» sueltas', async () => {
+    const purchases = [
+      purchaseLine({ purchaseId: 'a', description: 'Todo', capital: '125000', interest: '24000', commission: '5000' }),
+      purchaseLine({ purchaseId: 'b', description: 'Sin interés', capital: '125000', commission: '5000' }),
+      purchaseLine({ purchaseId: 'c', description: 'Solo comisión', commission: '3000' }),
+      purchaseLine({ purchaseId: 'd', description: 'Solo interés', interest: '1200', paidOff: true }),
+      purchaseLine({ purchaseId: 'e', description: 'Cargos', interest: '1200', commission: '3000' }),
+      purchaseLine({ purchaseId: 'f', description: 'Solo capital', capital: '40000', paidOff: true }),
+      purchaseLine({ purchaseId: 'g', description: 'Adelantada', advanceCapital: '70000' }),
+      purchaseLine({ purchaseId: 'h', description: 'Pagada y con cargos', capital: '1000000', interest: '20000', commission: '5000', paidOff: true }),
+    ];
+    setup([card()], shows(preview({ fees: [], purchases, advance: '70000', advanceDueDates: ['2026-12-15'] })));
+    await review('1422400');
+    // La que solo recibe adelanto y sigue debiendo no repite su parte: ya está en la línea del adelanto.
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Todo: $125.000 de capital, $24.000 de intereses y $5.000 de comisión',
+      'Sin interés: $125.000 de capital y $5.000 de comisión',
+      'Solo comisión: $3.000 de comisión',
+      'Solo interés: $1.200 de intereses. Solo interés queda pagada.',
+      'Cargos: $1.200 de intereses y $3.000 de comisión',
+      'Solo capital: $40.000 de capital. Solo capital queda pagada.',
+      'Pagada y con cargos: $1.000.000 de capital, $20.000 de intereses y $5.000 de comisión. Pagada y con cargos queda pagada.',
+    ]);
+    expect(screen.getByText('$70.000 quedan como adelanto del pago del 15 dic')).toBeInTheDocument();
+  });
+
+  it('un pago que es solo adelanto muestra su línea y ninguna lista vacía', async () => {
+    setup([card()], shows(preview({ total: '70000', fees: [], purchases: [purchaseLine({ advanceCapital: '70000' })], advance: '70000', advanceDueDates: ['2026-12-15'] })));
+    await review('70000');
+    expect(screen.getByText('$70.000 quedan como adelanto del pago del 15 dic')).toBeInTheDocument();
+    expect(screen.queryByRole('list')).toBeNull();
+  });
+
+  it('lo que se ve suma el pago: manejo + cada compra + adelanto', async () => {
+    const all = preview({
+      total: '504000',
+      fees: [{ month: '2026-10', amount: '18000' }],
       purchases: [
-        { purchaseId: 'p1', description: 'Nevera', interest: '18000', capital: '100000', extraCapital: '800000', paidOff: true },
-        { purchaseId: 'p2', description: 'Sofá', interest: '0', capital: '0', extraCapital: '582000', paidOff: false },
+        purchaseLine({ capital: '100000', interest: '24000', commission: '5000', advanceCapital: '150000' }),
+        purchaseLine({ purchaseId: 'p2', description: 'Sofá', capital: '100000', commission: '7000', advanceCapital: '100000' }),
       ],
-      extraCapital: '1382000',
-      needsMode: true,
-      outcomes: [
-        { purchaseId: 'p1', SHORTEN: { remainingInstallments: 0, nextInstallment: '0', endDate: null }, LOWER: { remainingInstallments: 0, nextInstallment: '0', endDate: null } },
-        { purchaseId: 'p2', SHORTEN: { remainingInstallments: 1, nextInstallment: '18000', endDate: '2026-12-15' }, LOWER: { remainingInstallments: 4, nextInstallment: '4500', endDate: '2027-03-15' } },
-      ],
-      extraPurchaseId: 'p1',
-      extraTargets: [
-        { purchaseId: 'p1', description: 'Nevera' },
-        { purchaseId: 'p2', description: 'Sofá' },
-      ],
+      advance: '250000',
+      advanceDueDates: ['2026-12-15', '2027-01-15'],
     });
-    setup([card()], { previewCardPayment: vi.fn().mockResolvedValue({ ok: true, preview: overflow }) });
-    await review('1500000');
-    expect(screen.getByText(line('Nevera: $900.000 de capital y $18.000 de intereses. Nevera queda pagada.'))).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Terminar antes' })).toHaveAccessibleDescription('Pagas las mismas cuotas, pero Sofá termina en diciembre de 2026. Te ahorras más intereses.');
-  });
-
-  it('«Corregir» mientras se recalcula el destino no vuelve a abrir un desglose viejo', async () => {
-    let resolveSofa: (v: { ok: true; preview: CardPaymentPreview }) => void = () => undefined;
-    const previewCardPayment = vi.fn((_id: string, input: CardPaymentPreviewInput) =>
-      input.extraPurchaseId === 'p2'
-        ? new Promise<{ ok: true; preview: CardPaymentPreview }>((r) => (resolveSofa = r))
-        : Promise.resolve({ ok: true as const, preview: extraPreview(input) }),
-    );
-    setup([card()], { previewCardPayment });
-    await review('336000');
-    await userEvent.click(within(screen.getByRole('radiogroup', { name: '¿A qué compra va la plata de más?' })).getByRole('radio', { name: 'Sofá' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Corregir' }));
-    resolveSofa({ ok: true, preview: extraPreview({ amount: '336000', paidOn: TODAY, fromAccountId: 'nu', extraPurchaseId: 'p2' }) });
-    await new Promise((r) => setTimeout(r, 0));
-    expect(screen.getByLabelText('¿Cuánto pagaste?')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: /^Así se reparte/ })).toBeNull();
+    setup([card()], shows(all));
+    const heading = await review('504000');
+    const texts = [...screen.getAllByRole('listitem'), screen.getByText(/adelanto/)].map((el) => el.textContent!);
+    const figures = texts.flatMap((t) => t.match(/\$[\d.]+/g)!.map((f) => Number(f.replace(/\D/g, ''))));
+    expect(figures).toEqual([18000, 100000, 24000, 5000, 100000, 7000, 250000]);
+    expect(figures.reduce((a, b) => a + b, 0)).toBe(504000);
+    expect(heading).toHaveTextContent('Así se reparte tu pago de $504.000');
   });
 
   it('si la tarjeta cambió al confirmar, recalcula el desglose y lo muestra con el aviso', async () => {
-    const changed = preview({ fees: [], purchases: [{ purchaseId: 'p1', description: 'Nevera', interest: '20000', capital: '116000', extraCapital: '0', paidOff: false }], signature: 'firma-nueva' });
+    const changed = preview({ fees: [], purchases: [purchaseLine({ interest: '20000', capital: '116000' })], signature: 'firma-nueva' });
     const previewCardPayment = vi.fn().mockResolvedValueOnce({ ok: true, preview: preview() }).mockResolvedValueOnce({ ok: true, preview: changed });
     const payCard = vi.fn().mockResolvedValueOnce({ ok: false, error: CARD_CHANGED }).mockResolvedValue({ ok: true });
-    setup([card()], { previewCardPayment, payCard });
+    const a = setup([card()], { previewCardPayment, payCard });
     await review('136000');
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
     expect(await screen.findByText(line('Nevera: $116.000 de capital y $20.000 de intereses'))).toBeInTheDocument();
@@ -385,6 +609,32 @@ describe('desglose antes de confirmar', () => {
     expect(previewCardPayment).toHaveBeenLastCalledWith('c1', { amount: '136000', paidOn: TODAY, fromAccountId: 'nu' });
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
     expect(payCard).toHaveBeenLastCalledWith('c1', expect.objectContaining({ expected: 'firma-nueva' }));
+    const [first, second] = paidIds(a);
+    expect(second).toBe(first);
+  });
+
+  it('si la tarjeta cambió y se toca «Corregir», las opciones traen los valores nuevos y el aviso viejo no vuelve', async () => {
+    const paymentShortcuts = vi.fn().mockResolvedValueOnce({ ok: true, thisMonth: '136000', max: '936000' }).mockResolvedValue({ ok: true, thisMonth: '118000', max: '800000' });
+    setup([card()], { paymentShortcuts, payCard: vi.fn().mockResolvedValue({ ok: false, error: CARD_CHANGED }) });
+    await review('136000');
+    await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(CARD_CHANGED);
+    await userEvent.click(screen.getByRole('button', { name: 'Corregir' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo $118.000' }));
+    expect(screen.getByLabelText('¿Cuánto pagaste?')).toHaveValue('118.000');
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    await screen.findByRole('heading', { name: /^Así se reparte/ });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('si la tarjeta cambió y el monto ya no se puede pagar, vuelve al formulario con el motivo', async () => {
+    const tooMuch = 'El máximo que puedes pagar es $100.000.';
+    const previewCardPayment = vi.fn().mockResolvedValueOnce({ ok: true, preview: preview() }).mockResolvedValue({ ok: false, error: tooMuch });
+    setup([card()], { previewCardPayment, payCard: vi.fn().mockResolvedValue({ ok: false, error: CARD_CHANGED }) });
+    await review('136000');
+    await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(tooMuch);
+    expect(screen.getByLabelText('¿Cuánto pagaste?')).toHaveFocus();
   });
 
   it('el foco va al título del desglose al abrirlo y vuelve al monto con «Corregir»', async () => {
@@ -405,52 +655,23 @@ describe('desglose antes de confirmar', () => {
     expect(amount).toHaveAccessibleDescription('El pago debe ser mayor que cero.');
   });
 
-  it('plata de más: la pregunta con los valores de las dos opciones y la compra sugerida', async () => {
-    setup([card()], { previewCardPayment: vi.fn(async (_id: string, input: CardPaymentPreviewInput) => ({ ok: true as const, preview: extraPreview(input) })) });
-    await review('336000');
-    expect(screen.getByText(line('Nevera: $300.000 de capital y $18.000 de intereses'))).toBeInTheDocument();
-    const question = screen.getByRole('radiogroup', { name: 'Te sobran $200.000. ¿Qué quieres hacer con esa plata?' });
-    const shorten = within(question).getByRole('radio', { name: 'Terminar antes' });
-    expect(shorten).toBeChecked();
-    expect(shorten).toHaveAccessibleDescription('Pagas las mismas cuotas, pero Nevera termina en mayo de 2027. Te ahorras más intereses.');
-    const lower = within(question).getByRole('radio', { name: 'Bajar la cuota' });
-    expect(lower).not.toBeChecked();
-    expect(lower).toHaveAccessibleDescription('Terminas en la misma fecha y la próxima cuota baja a $91.000.');
-    const target = screen.getByRole('radiogroup', { name: '¿A qué compra va la plata de más?' });
-    expect(within(target).getByRole('radio', { name: 'Nevera' })).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByText('Te sugerimos la de mayor interés.')).toBeInTheDocument();
-  });
-
-  it('el selector cambia el destino y el desglose', async () => {
-    const previewCardPayment = vi.fn(async (_id: string, input: CardPaymentPreviewInput) => ({ ok: true as const, preview: extraPreview(input) }));
-    setup([card()], { previewCardPayment });
-    await review('336000');
-    await userEvent.click(within(screen.getByRole('radiogroup', { name: '¿A qué compra va la plata de más?' })).getByRole('radio', { name: 'Sofá' }));
-    expect(previewCardPayment).toHaveBeenLastCalledWith('c1', { amount: '336000', paidOn: TODAY, fromAccountId: 'nu', extraPurchaseId: 'p2' });
-    expect(await screen.findByText(line('Sofá: $200.000 de capital y $0 de intereses'))).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Terminar antes' })).toHaveAccessibleDescription('Pagas las mismas cuotas, pero Sofá termina en enero de 2027. Te ahorras más intereses.');
-  });
-
-  it('lo confirmado es exactamente lo mostrado: mismo monto, fecha, cuenta, destino, opción y la firma del desglose', async () => {
-    const previewCardPayment = vi.fn(async (_id: string, input: CardPaymentPreviewInput) => ({ ok: true as const, preview: extraPreview(input) }));
-    const a = setup([card()], { previewCardPayment });
-    await review('336000');
-    await userEvent.click(within(screen.getByRole('radiogroup', { name: '¿A qué compra va la plata de más?' })).getByRole('radio', { name: 'Sofá' }));
-    await screen.findByText(line('Sofá: $200.000 de capital y $0 de intereses'));
-    await userEvent.click(screen.getByRole('radio', { name: 'Bajar la cuota' }));
+  it('lo confirmado es exactamente lo mostrado: mismo monto, fecha, cuenta y la firma del desglose, nada más', async () => {
+    const a = setup([card()], shows(withAdvance));
+    const amount = await openForm();
+    await userEvent.type(amount, '336000');
+    await userEvent.click(screen.getByRole('radio', { name: 'Bancolombia' }));
+    fireEvent.change(screen.getByLabelText('Fecha del pago'), { target: { value: '2026-11-05' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    const heading = await screen.findByRole('heading', { name: 'Así se reparte tu pago de $336.000' });
+    expect(screen.getByText('Desde Bancolombia, el 5 nov')).toBeInTheDocument();
+    expect(heading).toHaveAccessibleDescription('Desde Bancolombia, el 5 nov');
+    const shown = { amount: '336000', paidOn: '2026-11-05', fromAccountId: 'bc' };
+    expect(a.previewCardPayment).toHaveBeenCalledExactlyOnceWith('c1', shown);
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
-    expect(a.payCard).toHaveBeenCalledWith('c1', {
-      amount: '336000',
-      paidOn: TODAY,
-      fromAccountId: 'nu',
-      extraPurchaseId: 'p2',
-      mode: 'LOWER',
-      paymentId: expect.any(String),
-      expected: 'firma-sofa',
-    });
+    expect(vi.mocked(a.payCard).mock.calls).toEqual([['c1', { ...shown, paymentId: expect.any(String), expected: 'firma-adelanto' }]]);
   });
 
-  it('sin plata de más se confirma sin opción ni destino', async () => {
+  it('el pago mínimo se confirma con sus mismos valores', async () => {
     const a = setup();
     await review('136000');
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
@@ -462,6 +683,23 @@ describe('desglose antes de confirmar', () => {
     await review('136000');
     await userEvent.click(screen.getByRole('button', { name: 'Corregir' }));
     expect(screen.getByLabelText('¿Cuánto pagaste?')).toHaveValue('136.000');
+  });
+});
+
+describe('la línea del adelanto', () => {
+  const adv = (advance: string, ...advanceDueDates: string[]) => preview({ advance, advanceDueDates });
+
+  it('una fecha: del pago de ese día; varias: de los pagos desde la primera; sin adelanto no hay línea', () => {
+    expect(advanceLine(adv('250000', '2027-01-18'), '2026-12-01')).toBe('$250.000 quedan como adelanto del pago del 18 ene');
+    expect(advanceLine(adv('250000', '2027-01-18', '2027-02-18'), '2026-12-01')).toBe('$250.000 quedan como adelanto de los pagos desde el 18 ene');
+    expect(advanceLine(adv('0'), '2026-12-01')).toBeNull();
+  });
+
+  it('lleva el año solo si el día y el mes se prestan a confusión', () => {
+    expect(advanceLine(adv('1000', '2027-11-30'), '2026-12-01')).toBe('$1.000 quedan como adelanto del pago del 30 nov');
+    expect(advanceLine(adv('1000', '2027-12-01'), '2026-12-01')).toBe('$1.000 quedan como adelanto del pago del 1 dic 2027');
+    // Un pago registrado con fecha vieja puede adelantar una cuota que ya pasó.
+    expect(advanceLine(adv('1000', '2026-12-18'), '2027-01-05')).toBe('$1.000 quedan como adelanto del pago del 18 dic 2026');
   });
 });
 

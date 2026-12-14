@@ -1,4 +1,4 @@
-import { daysInMonthUTC } from '../shared/date';
+import { daysInMonthUTC, startOfDayUTC } from '../shared/date';
 
 /** Fecha con el día `day` (ajustado a fin de mes) del mes `month` (0-11, admite desbordes) del año `year`. */
 export function dateInMonth(year: number, month: number, day: number): Date {
@@ -46,4 +46,19 @@ export function cutBefore(date: Date, cutDay: number): Date {
   const index = monthIndexOf(date);
   const thisMonth = inMonthIndex(index, cutDay);
   return thisMonth.getTime() < date.getTime() ? thisMonth : inMonthIndex(index - 1, cutDay);
+}
+
+/** Próxima fecha de pago: el día de pago (ajustado a fin de mes) de este mes si es hoy o después; si no, el del siguiente. */
+export function nextPaymentDate(on: Date, dueDay: number): Date {
+  const day = startOfDayUTC(on);
+  const thisMonth = dateInMonth(day.getUTCFullYear(), day.getUTCMonth(), dueDay);
+  return thisMonth.getTime() >= day.getTime() ? thisMonth : dateInMonth(day.getUTCFullYear(), day.getUTCMonth() + 1, dueDay);
+}
+
+/**
+ * Regla única de «facturada»: el corte de la fila ya pasó y vence hasta la próxima fecha de pago.
+ * La usan las cuotas, la comisión (que se factura con la cuota 1), el adelanto y el resumen.
+ */
+export function isBilled(row: { cutDate: Date; dueDate: Date }, today: number, until: number): boolean {
+  return row.cutDate.getTime() < today && row.dueDate.getTime() <= until;
 }

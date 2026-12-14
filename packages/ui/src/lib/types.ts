@@ -163,6 +163,9 @@ export interface InstallmentView {
   total: string;
 }
 
+/** La cuota que sigue en una compra: solo su capital, como en el extracto. El interés va aparte. */
+export type NextInstallmentView = Pick<InstallmentView, 'number' | 'dueDate' | 'capital'>;
+
 export interface PurchaseView {
   id: string;
   cardId: string;
@@ -176,11 +179,21 @@ export interface PurchaseView {
   monthlyRatePpm: number;
   closedOn: string | null;
   dueDayAnchor: number | null;
-  /** La cuota por pagar; null si está liquidada o pagada por completo. */
-  next: InstallmentView | null;
-  /** Cuotas ya pagadas por completo y cuotas que tiene hoy (terminar antes las reduce). */
+  /** Comisión pactada; '0' si no tiene. */
+  commission: string;
+  /** Lo que falta de la comisión. */
+  commissionOwed: string;
+  /** Interés ya fijado que falta por pagar: en la tarjeta se ve en el extracto, no en cada cuota. */
+  interestOwed: string;
+  /** La parte de `interestOwed` que ya venció. */
+  interestOverdue: string;
+  /** La primera cuota con capital por pagar, con solo el capital que le falta; null si ya no se debe capital o está liquidada. */
+  next: NextInstallmentView | null;
+  /** Cuotas con su capital ya pagado (las anteriores a `next`) y cuotas que tiene hoy (un pago de la versión anterior pudo reducirlas). */
   paidCount: number;
   installmentCount: number;
+  /** Ya recibió algún pago o está liquidada: solo se pueden cambiar la descripción y la categoría. */
+  locked: boolean;
 }
 
 export interface PendingFeeView {
@@ -188,6 +201,23 @@ export interface PendingFeeView {
   month: string;
   dueDate: string;
   amount: string;
+}
+
+/** Resumen de la tarjeta para su próxima fecha de pago, como el extracto del banco. */
+export interface CardStatementView {
+  dueDate: string;
+  /** Periodo del extracto; null si la tarjeta no tiene día de corte. `closed`: su corte ya pasó y sus cuotas ya cuentan. */
+  period: { from: string; to: string; closed: boolean } | null;
+  installments: string;
+  interest: string;
+  fees: string;
+  commissions: string;
+  /** Capital de esas cuotas que ya se pagó por adelantado: resta. */
+  advance: string;
+  /** installments + interest + fees + commissions − advance. */
+  minimumPayment: string;
+  /** Lo más que se puede pagar hoy. */
+  totalPayment: string;
 }
 
 export interface CardView {
@@ -207,7 +237,6 @@ export interface CardView {
   chargesInterest: boolean;
   /** Capital pendiente de todas sus compras. */
   debt: string;
-  next: { amount: string; date: string } | null;
   purchases: PurchaseView[];
   pendingFees: PendingFeeView[];
   /** Último mes de manejo con pago real ('YYYY-MM'); null si no hay ninguno. */
@@ -218,6 +247,8 @@ export interface CardView {
   lastCardPayment: { id: string; total: string; paidOn: string } | null;
   /** Hoy hay algo que se pueda pagar (el máximo del día es mayor que 0). Un manejo futuro se lista, pero no cuenta. */
   payable: boolean;
+  /** Extracto de la próxima fecha de pago; null cuando no hay nada que pagar (`payable` es false). */
+  statement: CardStatementView | null;
 }
 
 /** Qué cuotas de manejo sin pagar desaparecen o cambian si se hace un cambio. */
@@ -254,6 +285,8 @@ export interface PurchaseInput {
   category?: string;
   paidInstallments?: number;
   withoutInterest?: boolean;
+  /** Comisión en pesos enteros. Al crear, ausente vale 0; al editar, ausente conserva la actual y '0' la quita. */
+  commission?: string;
 }
 
 export interface PayInstallmentInput {
@@ -276,17 +309,11 @@ export interface PayFeeInput {
   amount?: string;
 }
 
-/** Qué hacer con la plata de más: terminar antes (misma cuota) o bajar la cuota (mismas cuotas). */
-export type ExtraMode = 'SHORTEN' | 'LOWER';
-
 /** Datos de un pago único a la tarjeta, para el desglose. Montos en pesos enteros como texto. */
 export interface CardPaymentPreviewInput {
   amount: string;
   paidOn: string;
   fromAccountId: string;
-  mode?: ExtraMode;
-  /** Compra que recibe primero la plata de más; si no se da, la de mayor tasa. */
-  extraPurchaseId?: string;
 }
 
 /** Pago único a la tarjeta. `paymentId` se crea al abrir el formulario: repetirlo no registra el pago dos veces. */
@@ -296,39 +323,35 @@ export interface CardPaymentInput extends CardPaymentPreviewInput {
   expected?: string;
 }
 
-/** Cómo quedaría una compra con la plata de más. */
-export interface CardPaymentOutcomeView {
-  remainingInstallments: number;
-  nextInstallment: string;
-  /** Vencimiento de la última cuota que quedaría ('YYYY-MM-DD'); null si no queda ninguna. */
-  endDate: string | null;
-}
-
 /** Desglose de un pago único antes de confirmarlo. */
 export interface CardPaymentPreview {
   total: string;
   /** Lo más que se puede pagar ese día. */
   max: string;
   fees: { month: string; amount: string }[];
-  /** `paidOff`: con este pago la compra queda pagada por completo. */
-  purchases: { purchaseId: string; description: string; interest: string; capital: string; extraCapital: string; paidOff: boolean }[];
-  extraCapital: string;
-  /** Hay plata de más: hay que elegir terminar antes o bajar la cuota. */
-  needsMode: boolean;
-  outcomes: { purchaseId: string; SHORTEN: CardPaymentOutcomeView; LOWER: CardPaymentOutcomeView }[];
+  /**
+   * Por compra. `paidOff`: queda pagada por completo, y entonces `capital` es todo el que se le paga. Si sigue debiendo,
+   * `capital` es solo el que se debía y `advanceCapital` el que adelanta cuotas (cero si queda pagada).
+   * fees + Σ (commission + interest + capital) + advance = total.
+   */
+  purchases: { purchaseId: string; description: string; commission: string; interest: string; capital: string; advanceCapital: string; paidOff: boolean }[];
+  /** Lo que adelanta cuotas de compras que siguen debiendo (Σ de `advanceCapital`). */
+  advance: string;
+  /** Fechas de pago de esas cuotas, en orden y sin repetir. */
+  advanceDueDates: string[];
   /** Lo vencido que queda sin pagar después de este pago. */
   pending: string;
   /** Lo del periodo que este pago no cubre y su fecha; null si cubre todo lo del periodo. */
   dueSoon: { amount: string; dueDate: string } | null;
-  /** Compra que recibe primero la plata de más; null si no hay plata de más. */
-  extraPurchaseId: string | null;
-  /** Compras que pueden recibir plata de más, en el orden sugerido (primero la de mayor interés). */
-  extraTargets: { purchaseId: string; description: string }[];
   /** Firma del reparto, para confirmar exactamente este desglose. */
   signature: string;
 }
 
-export type CardPaymentShortcuts = { ok: true; thisMonth: string; max: string } | { ok: false; error: string };
+/**
+ * Pago mínimo (`thisMonth`: lo vencido y lo del periodo) y pago total (`max`) al día del pago.
+ * `retry`: falló la lectura, no los datos del pago, así que sirve pedirlos de nuevo.
+ */
+export type CardPaymentShortcuts = { ok: true; thisMonth: string; max: string } | { ok: false; error: string; retry?: boolean };
 
 export type CardPaymentPreviewResult = { ok: true; preview: CardPaymentPreview } | { ok: false; error: string };
 
@@ -340,6 +363,11 @@ export interface PurchasePreview {
   /** Solo las cuotas que faltan. */
   installments: InstallmentView[];
   totalInterest: string;
+  /** Comisión por pagar; '0' si no tiene o si ya hay cuotas pagadas. */
+  commission: string;
+  /** Comisión que se da por pagada porque la compra se registra con cuotas ya pagadas; '0' si no. No entra en el total. */
+  settledCommission: string;
+  /** Capital que falta + `totalInterest` + `commission`. */
   totalToPay: string;
 }
 

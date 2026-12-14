@@ -4,8 +4,9 @@ import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import type { CardsApi } from '../lib/cards';
 import { formatDueDate, formatMoneyCompact, formatMonthLong } from '../lib/format';
-import type { Account, CardView, PurchaseView } from '../lib/types';
+import type { Account, CardView, NextInstallmentView, PurchaseView } from '../lib/types';
 import { ConfirmPanel, FeeAwareConfirmPanel } from './CardPanels';
+import { CardStatement } from './CardStatement';
 import styles from './CreditCards.module.css';
 import ui from './ui.module.css';
 
@@ -97,21 +98,53 @@ export function CardsScreen({ cards, accounts, today, api }: Props) {
   );
 }
 
-function overdue(amount: string, date: string, today: string): string {
-  return `Vencida el ${formatDueDate(date, today)}: ${formatMoneyCompact(amount)}`;
+/** Qué sigue en una compra: su cuota solo de capital, como el extracto, y la comisión aparte. Nunca «pagada» si aún debe algo. */
+function PurchaseStatus({ purchase: p, today }: { purchase: PurchaseView; today: string }) {
+  if (p.closedOn) return <p className={styles.meta}>Liquidada el {formatDueDate(p.closedOn, today)}</p>;
+  const commission = BigInt(p.commissionOwed) > 0n;
+  const overdueInterest = BigInt(p.interestOverdue);
+  // Mientras queda capital, el interés que aún no vence se ve solo en el extracto.
+  const otherInterest = p.next ? 0n : BigInt(p.interestOwed) - overdueInterest;
+  if (!p.next && !commission && overdueInterest === 0n && otherInterest === 0n) return <p className={styles.meta}>Pagada por completo</p>;
+  return (
+    <div>
+      {p.next ? <NextInstallment next={p.next} count={p.installmentCount} today={today} /> : <p className={styles.meta}>Solo falta por pagar:</p>}
+      {commission && <CommissionLine amount={p.commissionOwed} dueDate={p.firstDueDate} today={today} />}
+      {overdueInterest > 0n && <LateLine text={`Intereses vencidos: ${formatMoneyCompact(overdueInterest)}`} />}
+      {otherInterest > 0n && <p className={styles.meta}>{`Intereses ${formatMoneyCompact(otherInterest)}`}</p>}
+    </div>
+  );
 }
 
-function statusOf(p: PurchaseView, today: string): string {
-  if (p.closedOn) return `Liquidada el ${formatDueDate(p.closedOn, today)}`;
-  if (p.next && p.next.dueDate < today) return overdue(p.next.total, p.next.dueDate, today);
-  if (p.next) return `Próxima: ${formatMoneyCompact(p.next.total)} el ${formatDueDate(p.next.dueDate, today)}`;
-  return 'Pagada por completo';
+/** La comisión se cobra en la fecha de la primera cuota: pasada esa fecha, se dice que venció. */
+function CommissionLine({ amount, dueDate, today }: { amount: string; dueDate: string; today: string }) {
+  const money = formatMoneyCompact(amount);
+  const date = formatDueDate(dueDate, today);
+  if (dueDate >= today) return <p className={styles.meta}>{`Comisión ${money} el ${date}`}</p>;
+  return <LateLine text={`Comisión vencida el ${date}: ${money}`} />;
 }
 
-function nextLine(card: CardView, today: string): string {
-  if (!card.next) return 'Sin cuotas por pagar';
-  if (card.next.date < today) return overdue(card.next.amount, card.next.date, today);
-  return `Próxima cuota ${formatMoneyCompact(card.next.amount)} el ${formatDueDate(card.next.date, today)}`;
+function LateLine({ text }: { text: string }) {
+  return (
+    <p className={styles.meta}>
+      <strong className={styles.late}>{text}</strong>
+    </p>
+  );
+}
+
+function NextInstallment({ next, count, today }: { next: NextInstallmentView; count: number; today: string }) {
+  const amount = formatMoneyCompact(next.capital);
+  const date = formatDueDate(next.dueDate, today);
+  return (
+    <p className={`${styles.meta} ${styles.installment}`}>
+      <span>{`cuota ${next.number} de ${count}`}</span>
+      {/* El separador va con lo que sigue: si no cabe en la línea, bajan juntos y el punto no se ve. */}
+      <span>
+        <span className={styles.separator}> · </span>
+        {next.dueDate < today ? <strong className={styles.late}>{`Vencida el ${date}: ${amount}`}</strong> : `${amount} el ${date}`}
+      </span>
+    </p>
+  );
 }
 
 function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEditPurchase }: {
@@ -134,9 +167,10 @@ function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEdit
       <div className={styles.head}>
         <h2 className={styles.name}>{card.name}</h2>
         <p className={styles.debt}>Debes en total {formatMoneyCompact(card.debt)}</p>
-        <p className={styles.next}>{nextLine(card, today)}</p>
+        {!card.statement && <p className={styles.next}>Sin cuotas por pagar</p>}
         {BigInt(card.overdue) > 0n && <p className={`${styles.warning} ${styles.overdue}`}>Vencido {formatMoneyCompact(card.overdue)}</p>}
       </div>
+      {card.statement && <CardStatement cardName={card.name} statement={card.statement} today={today} />}
       {card.cutDay === null && (
         <div className={styles.cutNotice}>
           <p className={styles.warning}>Agrega el día de corte para que las fechas de tus cuotas salgan exactas.</p>
@@ -164,7 +198,7 @@ function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEdit
                   Pagadas {p.paidCount} · faltan {p.installmentCount - p.paidCount}
                 </span>
               </div>
-              <p className={styles.meta}>{statusOf(p, today)}</p>
+              <PurchaseStatus purchase={p} today={today} />
               {panel === `undo:${p.id}` ? (
                 <ConfirmPanel
                   label={`Deshacer último pago de ${p.description}`}

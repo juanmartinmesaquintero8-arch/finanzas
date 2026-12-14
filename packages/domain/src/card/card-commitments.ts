@@ -3,6 +3,7 @@ import { Commitment } from '../projection/projection-engine';
 import { startOfDayUTC } from '../shared/date';
 import { CardPurchase } from './card-purchase';
 import { cycleMonthIndex, feeDueDate, monthIndexOf } from './billing-cycle';
+import { commissionOwed } from './commission';
 import { CreditCard, YearMonth } from './credit-card';
 import { buildInstallmentPlan } from './installments';
 
@@ -64,6 +65,25 @@ export function cardFeesDue(card: CreditCard, purchases: readonly CardPurchase[]
   return result;
 }
 
+/** Compromiso de la comisión que falta de una compra abierta, en la fecha de su cuota 1; nada si no falta o vence después de `toTime`. */
+export function commissionCommitment(
+  purchase: CardPurchase,
+  card: CreditCard,
+  owed: Money,
+  clamp: (date: Date) => Date,
+  toTime: number,
+): Commitment | undefined {
+  if (!owed.isPositive() || purchase.firstDueDate.getTime() > toTime) return undefined;
+  return {
+    scheduledExpenseId: purchase.id,
+    kind: 'CARD_INSTALLMENT',
+    description: `${purchase.description} (comisión)`,
+    accountId: card.paymentAccountId,
+    date: clamp(purchase.firstDueDate),
+    amount: owed,
+  };
+}
+
 /**
  * Compromisos de tarjeta hasta `to`: cuotas sin pagar de compras abiertas y cuotas de manejo.
  * Lo vencido antes de `from` se incluye con fecha `from` para no desordenar la línea de tiempo.
@@ -83,6 +103,8 @@ export function cardCommitments(
   for (const purchase of purchases) {
     const card = cardsById.get(purchase.cardId);
     if (!card || purchase.isClosed || purchase.paidInstallments >= purchase.installments) continue;
+    const commission = commissionCommitment(purchase, card, commissionOwed(purchase, []), clamp, toTime);
+    if (commission) out.push(commission);
     for (const inst of buildInstallmentPlan(purchase)) {
       if (inst.number <= purchase.paidInstallments || inst.dueDate.getTime() > toTime || inst.total.isZero()) continue;
       out.push({
