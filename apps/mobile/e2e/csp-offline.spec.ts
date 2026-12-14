@@ -188,7 +188,7 @@ test('tarjetas: crea tarjeta y compra, paga parcial, paga con plata de más y de
 
   // 2) Pago parcial: lo que falta sigue vencido.
   await card.getByRole('button', { name: 'Pagar tarjeta Mi Visa' }).click();
-  await expect(page.getByRole('button', { name: 'Lo de este mes $124.000' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pago mínimo $124.000' })).toBeVisible();
   await page.getByLabel('¿Cuánto pagaste?').fill('100000');
   await page.getByRole('button', { name: 'Continuar' }).click();
   await expect(page.getByRole('heading', { name: 'Así se reparte tu pago de $100.000' })).toBeVisible();

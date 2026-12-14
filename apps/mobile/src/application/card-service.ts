@@ -718,18 +718,15 @@ export class CardService {
         purchases: preview.purchases.map((p) => ({
           purchaseId: p.purchaseId,
           description: names.get(p.purchaseId) ?? '',
+          commission: p.commission.amount.toString(),
           interest: p.interest.amount.toString(),
           capital: p.capital.amount.toString(),
-          extraCapital: p.advanceCapital.amount.toString(),
+          advanceCapital: p.advanceCapital.amount.toString(),
           // Pagada solo si no le queda nada: ni capital, ni interés ya fijado, ni comisión.
           paidOff: p.commission.add(p.interest).add(p.capital).add(p.advanceCapital).amount === owed.get(p.purchaseId),
         })),
-        // La plata de más siempre adelanta las próximas cuotas: no hay nada que elegir.
-        extraCapital: preview.advance.amount.toString(),
-        needsMode: false,
-        outcomes: [],
-        extraPurchaseId: null,
-        extraTargets: [],
+        advance: preview.advance.amount.toString(),
+        advanceDueDates: preview.advanceDueDates.map(isoDay),
         // Lo vencido se reparte antes que todo lo demás: lo que el pago no alcanza a cubrir sigue vencido.
         pending: (overdue > amount.amount ? overdue - amount.amount : 0n).toString(),
         dueSoon: dueSoonAfter(due, amount.amount > overdue ? amount.amount - overdue : 0n),
@@ -744,7 +741,6 @@ export class CardService {
   /**
    * Pago único a la tarjeta: reparte el valor (lo vencido, lo del periodo y el adelanto de las próximas cuotas) y guarda
    * el pago con sus movimientos en una sola escritura. Repetir el mismo `paymentId` no registra nada más.
-   * `input.mode` se acepta pero no se usa: la plata de más siempre es adelanto.
    */
   payCard(cardId: string, input: CardPaymentInput): Promise<ActionResult> {
     return writeAction(this.ctx, async () => {
@@ -785,7 +781,7 @@ export class CardService {
     });
   }
 
-  /** Atajos del formulario al día del pago: «Lo de este mes» (lo vencido y lo del periodo) y «Todo» (el máximo). */
+  /** Atajos del formulario al día del pago: pago mínimo (lo vencido y lo del periodo) y pago total (el máximo). */
   async paymentShortcuts(cardId: string, paidOnText: string): Promise<CardPaymentShortcuts> {
     try {
       const card = await this.requireCard(cardId);

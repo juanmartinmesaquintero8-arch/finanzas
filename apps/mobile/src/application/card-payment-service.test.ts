@@ -217,10 +217,10 @@ describe('payCard: validaciones', () => {
     expect(await db.count('cardPayments')).toBe(1);
   });
 
-  it('el modo enviado se ignora y el pago se guarda sin modo', async () => {
+  it('un pago nuevo con plata de más se guarda sin modo y sin partes EXTRA', async () => {
     const { cardId } = await setup();
-    expect(await s.cards.payCard(cardId, input({ mode: 'SHORTEN' }))).toEqual({ ok: true });
-    expect(await s.cards.payCard(cardId, input({ paymentId: 'pago-2', amount: '274000', mode: 'LOWER' }))).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, input())).toEqual({ ok: true });
+    expect(await s.cards.payCard(cardId, input({ paymentId: 'pago-2', amount: '274000' }))).toEqual({ ok: true });
     const rows = await db.getAll('cardPayments');
     expect(rows.map((p) => [p.id, p.extraMode])).toEqual([['pago-1', null], ['pago-2', null]]);
     expect(rows.flatMap((p) => p.allocations.map((a) => a.kind))).not.toContain('EXTRA');
@@ -265,14 +265,11 @@ describe('previewCardPayment', () => {
         total: '324000',
         max: '1224000',
         fees: [],
-        purchases: [{ purchaseId, description: 'Nevera', interest: '24000', capital: '100000', extraCapital: '200000', paidOff: false }],
-        extraCapital: '200000',
-        needsMode: false,
-        outcomes: [],
+        purchases: [{ purchaseId, description: 'Nevera', commission: '0', interest: '24000', capital: '100000', advanceCapital: '200000', paidOff: false }],
+        advance: '200000',
+        advanceDueDates: ['2026-05-15', '2026-06-15'],
         pending: '0',
         dueSoon: null,
-        extraPurchaseId: null,
-        extraTargets: [],
         signature: `324000|2026-04-15|I:${purchaseId}:1:24000:100000|I:${purchaseId}:2:0:100000|I:${purchaseId}:3:0:100000`,
       },
     });

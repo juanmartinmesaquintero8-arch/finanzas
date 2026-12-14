@@ -272,7 +272,7 @@ describe('pagar la tarjeta con comisión', () => {
 
   it('paga 380.000 sin elegir nada: capital con adelanto 375.000 y comisión 5.000 en «Intereses y manejo»', async () => {
     await advanceOnDec1();
-    expect(await s.cards.payCard(cardId, pay({ mode: 'LOWER' }))).toEqual({ ok: true }); // El modo se ignora.
+    expect(await s.cards.payCard(cardId, pay())).toEqual({ ok: true });
     expect(await rows()).toEqual([
       ['pt-pg1-01', 'Avance a cuenta (pago de tarjeta)', '375000', null],
       ['pt-pg1-02', 'Avance a cuenta (comisión)', '5000', INTEREST],
@@ -286,12 +286,9 @@ describe('pagar la tarjeta con comisión', () => {
     const id = await advanceOnDec1();
     const result = await s.cards.previewCardPayment(cardId, pay());
     expect(result.ok && result.preview).toMatchObject({
-      purchases: [{ purchaseId: id, interest: '0', capital: '125000', extraCapital: '250000', paidOff: false }],
-      extraCapital: '250000',
-      needsMode: false,
-      outcomes: [],
-      extraTargets: [],
-      extraPurchaseId: null,
+      purchases: [{ purchaseId: id, commission: '5000', interest: '0', capital: '125000', advanceCapital: '250000', paidOff: false }],
+      advance: '250000',
+      advanceDueDates: ['2027-01-18', '2027-02-18'],
       signature: `380000|2026-12-01|C:${id}:5000|I:${id}:1:0:125000|I:${id}:2:0:125000|I:${id}:3:0:125000`,
     });
   });
@@ -351,6 +348,31 @@ describe('pagar la tarjeta con comisión', () => {
       expect(await movements(), amount).toEqual([]);
     }
     expect(await s.cards.paymentShortcuts(visaId, '2026-12-01')).toEqual(limits);
+  });
+
+  it('el desglose de un pago con manejo, comisión, intereses, capital y adelanto suma exactamente el pago, y es lo que se registra', async () => {
+    const visaId = await cardWithFee({ nevera: '5000', sofa: '7000' });
+    const result = await s.cards.previewCardPayment(visaId, pay({ amount: '504000' }));
+    if (!result.ok) throw new Error(result.error);
+    const { preview } = result;
+    const sum = (amounts: string[]) => amounts.reduce((total, a) => total + BigInt(a), 0n);
+    const parts = {
+      fees: sum(preview.fees.map((f) => f.amount)),
+      commission: sum(preview.purchases.map((p) => p.commission)),
+      interest: sum(preview.purchases.map((p) => p.interest)),
+      capital: sum(preview.purchases.map((p) => p.capital)),
+      advance: BigInt(preview.advance),
+    };
+    expect(parts).toEqual({ fees: 18_000n, commission: 12_000n, interest: 24_000n, capital: 200_000n, advance: 250_000n });
+    expect(Object.values(parts).reduce((a, b) => a + b, 0n)).toBe(BigInt(preview.total));
+    expect(sum(preview.purchases.map((p) => p.advanceCapital))).toBe(BigInt(preview.advance));
+
+    expect(await s.cards.payCard(visaId, pay({ amount: '504000', expected: preview.signature }))).toEqual({ ok: true });
+    for (const p of preview.purchases) {
+      const recorded = (await movements()).filter((t) => t.description.includes(p.description)).map((t) => t.amount);
+      expect(sum(recorded), p.description).toBe(sum([p.commission, p.interest, p.capital, p.advanceCapital]));
+    }
+    expect(await sumOfMovements()).toBe(preview.total);
   });
 
   it('recorta la descripción del movimiento de la comisión a 160 caracteres', async () => {

@@ -40,7 +40,7 @@ describe('Pagar tarjeta de punta a punta', () => {
 
     // 1) Parcial: cubre primero el interés vencido y luego parte del capital; lo que falta sigue vencido.
     await userEvent.click(await screen.findByRole('button', { name: 'Pagar tarjeta Visa' }));
-    expect(await screen.findByRole('button', { name: 'Lo de este mes $246.000' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Pago mínimo $246.000' })).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('¿Cuánto pagaste?'), '100000');
     await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
     expect(await screen.findByRole('heading', { name: 'Así se reparte tu pago de $100.000' })).toBeInTheDocument();
@@ -48,7 +48,7 @@ describe('Pagar tarjeta de punta a punta', () => {
     expect(screen.getByText('Queda vencido $24.000. Sigue vencido y el interés del próximo mes sube un poco.')).toBeInTheDocument();
     // La cuota 2 ya se facturó (su corte fue el 15 de abril) y vence el 15 de mayo: el pago no la alcanza.
     expect(screen.getByText('Te faltan $122.000 que vencen el 15 may. Si no los pagas antes, quedan vencidos y el interés del próximo mes sube un poco.')).toBeInTheDocument();
-    expect(screen.queryByText(/^Te sobran/)).toBeNull();
+    expect(screen.queryByText(/adelanto/)).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
     expect(await screen.findByText('Pago registrado.')).toBeInTheDocument();
     expect(await screen.findByText('Vencido $24.000')).toBeInTheDocument();
@@ -65,8 +65,9 @@ describe('Pagar tarjeta de punta a punta', () => {
     await pay('500000');
     expect(screen.queryByRole('radiogroup')).toBeNull();
     expect(screen.queryByRole('radio')).toBeNull();
-    // Interés de la cuota 2 (22.000); el resto es capital: 24.000 vencidos, 100.000 de la cuota 2 y 354.000 de adelanto.
-    expect(screen.getByText((_, el) => el?.tagName === 'LI' && el.textContent === 'Nevera: $478.000 de capital y $22.000 de intereses')).toBeInTheDocument();
+    // Capital: 24.000 vencidos y 100.000 de la cuota 2; interés de la cuota 2: 22.000; lo demás (354.000) es adelanto.
+    expect(screen.getByText((_, el) => el?.tagName === 'LI' && el.textContent === 'Nevera: $124.000 de capital y $22.000 de intereses')).toBeInTheDocument();
+    expect(screen.getByText('$354.000 quedan como adelanto de los pagos desde el 15 jun')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
     expect(await screen.findByText('Pago registrado.')).toBeInTheDocument();
     await vi.waitFor(() => expect(screen.queryByText(/^Vencido/)).toBeNull());

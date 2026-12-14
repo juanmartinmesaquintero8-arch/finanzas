@@ -1,5 +1,5 @@
 import type { ActionResult } from './action-result';
-import { formatDueDate, formatMoneyCompact, monthName, parseAmountInput } from './format';
+import { addMonthsISO, formatDueDate, formatMoneyCompact, parseAmountInput } from './format';
 import type {
   CardFeeKind,
   CardInput,
@@ -210,15 +210,32 @@ export function newPaymentId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** 'mayo de 2027' a partir de '2027-05-15'. */
-export function monthAndYear(day: string): string {
-  return `${monthName(day.slice(0, 7))} de ${day.slice(0, 4)}`;
+/** 'A', 'A y B' o 'A, B y C'. */
+function inWords(parts: readonly string[]): string {
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}`;
 }
 
 /**
- * Cómo quedaría la compra que sigue debiendo después de la plata de más (la elegida, o la siguiente si
- * la elegida queda pagada). null si con este pago no queda ninguna cuota: entonces no hay nada que elegir.
+ * La línea de una compra en el desglose, solo con las partes que recibe. El adelanto no se repite aquí:
+ * va en `advanceLine`, y así lo que se lee suma el pago. null si la compra solo recibe adelanto y sigue debiendo.
  */
-export function extraOutcome(preview: CardPaymentPreview): CardPaymentPreview['outcomes'][number] | null {
-  return preview.outcomes.find((o) => o.SHORTEN.remainingInstallments > 0 && o.SHORTEN.endDate !== null) ?? null;
+export function purchaseSplit(p: CardPaymentPreview['purchases'][number]): { label: string; text: string } | null {
+  const parts = [
+    { amount: p.capital, of: 'de capital' },
+    { amount: p.interest, of: 'de intereses' },
+    { amount: p.commission, of: 'de comisión' },
+  ].filter((part) => BigInt(part.amount) > 0n);
+  if (parts.length === 0) return p.paidOff ? { label: p.description, text: 'queda pagada con el adelanto.' } : null;
+  const split = inWords(parts.map((part) => `${money(part.amount)} ${part.of}`));
+  return { label: `${p.description}:`, text: p.paidOff ? `${split}. ${p.description} queda pagada.` : split };
+}
+
+/** A dónde va la plata de más, en una línea; null si no hay. */
+export function advanceLine(p: CardPaymentPreview, today: string): string | null {
+  const first = p.advanceDueDates[0];
+  if (BigInt(p.advance) <= 0n || first === undefined) return null;
+  // «18 ene» basta si es el próximo 18 de enero; de ahí en adelante, o si ya pasó, la fecha lleva el año cuando no es el de hoy.
+  const isNext = first >= today && first < addMonthsISO(today, 12);
+  const date = formatDueDate(first, isNext ? first : today);
+  return `${money(p.advance)} quedan como adelanto ${p.advanceDueDates.length === 1 ? 'del pago del' : 'de los pagos desde el'} ${date}`;
 }

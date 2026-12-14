@@ -55,16 +55,30 @@ const pay = (over: Record<string, unknown> = {}) => ({ amount: '50000', paidOn: 
 const cardView = async () => (await s.cards.list())[0]!;
 
 describe('atajos del formulario', () => {
-  it('«Lo de este mes» es lo del periodo y «Todo» el máximo, al día del pago', async () => {
+  it('el pago mínimo es lo del periodo y el total el máximo, al día del pago', async () => {
     const { cardId } = await setup();
     expect(await s.cards.paymentShortcuts(cardId, '2026-04-15')).toEqual({ ok: true, thisMonth: '124000', max: '1224000' });
   });
 
-  it('con algo vencido, «Lo de este mes» suma lo vencido y lo del periodo', async () => {
+  it('con algo vencido, el pago mínimo suma lo vencido y lo del periodo', async () => {
     const { cardId } = await setup();
     now = MAY_10;
     // Vencida la 1 (124.000) y del periodo la 2 (100.000 + 22.000). El máximo ya suma el interés facturado de la 2.
     expect(await s.cards.paymentShortcuts(cardId, '2026-05-10')).toEqual({ ok: true, thisMonth: '246000', max: '1246000' });
+  });
+
+  it('en cada día elegido los dos valores se pueden pagar, y un peso más que el total no', async () => {
+    const { cardId } = await setup();
+    await addSofa(cardId);
+    now = MAY_10;
+    for (const paidOn of ['2026-03-10', '2026-04-15', '2026-04-16', '2026-05-10']) {
+      const limits = await s.cards.paymentShortcuts(cardId, paidOn);
+      if (!limits.ok) throw new Error(limits.error);
+      const result = async (amount: string) => (await s.cards.previewCardPayment(cardId, pay({ amount, paidOn }))).ok;
+      if (limits.thisMonth !== '0') expect(await result(limits.thisMonth), paidOn).toBe(true);
+      expect(await result(limits.max), paidOn).toBe(true);
+      expect(await result((BigInt(limits.max) + 1n).toString()), paidOn).toBe(false);
+    }
   });
 
   it('una fecha imposible devuelve el mensaje del servicio', async () => {
@@ -77,7 +91,7 @@ describe('desglose para la pantalla', () => {
   it('pago exacto: nada pendiente, sin plata de más', async () => {
     const { cardId } = await setup();
     const result = await s.cards.previewCardPayment(cardId, pay({ amount: '124000' }));
-    expect(result.ok && result.preview).toMatchObject({ pending: '0', needsMode: false, extraPurchaseId: null, extraTargets: [] });
+    expect(result.ok && result.preview).toMatchObject({ pending: '0', advance: '0', advanceDueDates: [] });
   });
 
   it('pago parcial con algo vencido: dice cuánto queda pendiente', async () => {
@@ -87,21 +101,18 @@ describe('desglose para la pantalla', () => {
     expect(result.ok && result.preview.pending).toBe('24000');
   });
 
-  it('plata de más: es adelanto, sin destino ni opciones', async () => {
+  it('plata de más: es adelanto, con las fechas de las cuotas que adelanta', async () => {
     const { cardId, purchaseId } = await setup();
     const sofaId = await addSofa(cardId);
     // Se deben 224.000 (124.000 de la Nevera y 100.000 del Sofá); los otros 400.000 adelantan las cuotas de mayo y junio de las dos.
     const result = await s.cards.previewCardPayment(cardId, pay({ amount: '624000' }));
     expect(result.ok && result.preview).toMatchObject({
       purchases: [
-        { purchaseId, interest: '24000', capital: '100000', extraCapital: '200000', paidOff: false },
-        { purchaseId: sofaId, interest: '0', capital: '100000', extraCapital: '200000', paidOff: false },
+        { purchaseId, interest: '24000', capital: '100000', advanceCapital: '200000', paidOff: false },
+        { purchaseId: sofaId, interest: '0', capital: '100000', advanceCapital: '200000', paidOff: false },
       ],
-      extraCapital: '400000',
-      needsMode: false,
-      outcomes: [],
-      extraPurchaseId: null,
-      extraTargets: [],
+      advance: '400000',
+      advanceDueDates: ['2026-05-15', '2026-06-15'],
     });
   });
 });

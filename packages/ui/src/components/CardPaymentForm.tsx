@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { CARD_CHANGED, extraOutcome, monthAndYear, newPaymentId, type CardsApi } from '../lib/cards';
+import { advanceLine, CARD_CHANGED, newPaymentId, purchaseSplit, type CardsApi } from '../lib/cards';
 import { formatDueDate, formatGroupedDigits, formatMoneyCompact, formatMonthLong, parseAmountInput } from '../lib/format';
-import type { Account, CardPaymentPreview, CardPaymentPreviewInput, CardPaymentPreviewResult, CardView, ExtraMode } from '../lib/types';
+import type { Account, CardPaymentPreview, CardPaymentPreviewInput, CardPaymentPreviewResult, CardView } from '../lib/types';
 import { useSubmit } from '../lib/use-submit';
 import { ChipGroup } from './ChipGroup';
 import styles from './CreditCards.module.css';
@@ -28,6 +28,9 @@ interface Review {
   preview: CardPaymentPreview;
 }
 
+/** Qué opción llenó el monto: las del extracto o un valor escrito a mano. */
+type Choice = 'minimum' | 'total' | 'other';
+
 /**
  * Un pago por tarjeta, como el del extracto: primero el monto, la cuenta y la fecha; después el desglose
  * que calcula el servicio, y se guarda exactamente ese desglose (con su firma). Sólo presentación.
@@ -36,37 +39,38 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
   // Se crea al abrir: si el mismo pago llega dos veces, el servicio no lo registra otra vez.
   const [paymentId, setPaymentId] = useState(newPaymentId);
   const [amountText, setAmountText] = useState('');
+  const [choice, setChoice] = useState<Choice | null>(null);
   const [accountId, setAccountId] = useState(accounts.some((a) => a.id === card.paymentAccountId) ? card.paymentAccountId : '');
   const [paidOn, setPaidOn] = useState(today);
-  const [shortcuts, setShortcuts] = useState<{ thisMonth: string; max: string } | null>(null);
+  const [shortcuts, setShortcuts] = useState<{ minimum: string; total: string } | null>(null);
+  // Cuenta las veces que la tarjeta cambió con el formulario abierto: cada una pide de nuevo los valores de las opciones.
+  const [cardChanges, setCardChanges] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
-  const [mode, setMode] = useState<ExtraMode>('SHORTEN');
-  const [refreshing, setRefreshing] = useState(false);
-  // Cada cálculo lleva un turno: una respuesta que llega tarde (de un destino viejo o tras «Corregir») se descarta.
+  // Cada cálculo lleva un turno: si el monto, la cuenta o la fecha cambian antes de que llegue, se descarta.
   const latest = useRef(0);
   const amountRef = useRef<HTMLInputElement>(null);
   const backToForm = useRef(false);
   const errorId = useId();
-  const { pending, error, submit } = useSubmit((notice) => {
+  const { pending, error, setError, submit } = useSubmit((notice) => {
     setPaymentId(newPaymentId());
     onDone(notice ?? PAID);
   });
 
-  // Los atajos dependen del día del pago: lo que vence y el máximo cambian con la fecha.
+  // Los valores dependen del día del pago: el mínimo y el total cambian con la fecha.
   useEffect(() => {
     let active = true;
     setShortcuts(null);
     if (!paidOn) return undefined;
     api.paymentShortcuts(card.id, paidOn).then(
-      (r) => active && setShortcuts(r.ok ? { thisMonth: r.thisMonth, max: r.max } : null),
+      (r) => active && setShortcuts(r.ok ? { minimum: r.thisMonth, total: r.max } : null),
       () => active && setShortcuts(null),
     );
     return () => {
       active = false;
     };
-  }, [api, card.id, paidOn]);
+  }, [api, card.id, paidOn, cardChanges]);
 
   // Al volver del desglose, se sigue escribiendo en el monto.
   useEffect(() => {
@@ -78,9 +82,38 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
 
   const preview = (input: CardPaymentPreviewInput) => api.previewCardPayment(card.id, input).catch(() => FAILED);
 
+  /** Cambió algo del pago: ni el aviso ni el cálculo que esté en camino valen ya. */
+  function edited() {
+    latest.current++;
+    setChecking(false);
+    setFormError(null);
+  }
+
+  function changeAmount(text: string, from: Choice) {
+    edited();
+    setAmountText(text);
+    setChoice(from);
+  }
+
+  function changeAccount(id: string) {
+    edited();
+    setAccountId(id);
+  }
+
+  function changeDate(day: string) {
+    edited();
+    setPaidOn(day);
+  }
+
+  function chooseOther() {
+    changeAmount('', 'other');
+    amountRef.current?.focus();
+  }
+
   async function handleContinue(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
+    setError(null);
     if (!accountId || !paidOn) {
       setFormError('Elige la cuenta y la fecha del pago.');
       return;
@@ -95,53 +128,31 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
       setFormError(result.error);
       return;
     }
-    setMode('SHORTEN');
-    setReview({ input, preview: result.preview });
-  }
-
-  async function chooseTarget(purchaseId: string) {
-    if (!review || purchaseId === review.preview.extraPurchaseId) return;
-    const input: CardPaymentPreviewInput = { ...review.input, extraPurchaseId: purchaseId };
-    const ticket = ++latest.current;
-    setRefreshing(true);
-    const result = await preview(input);
-    if (ticket !== latest.current) return;
-    setRefreshing(false);
-    if (!result.ok) {
-      setFormError(result.error);
-      return;
-    }
-    setFormError(null);
     setReview({ input, preview: result.preview });
   }
 
   /** Si la tarjeta cambió, se muestra el desglose nuevo (con el aviso) en lugar del viejo. */
   async function recalculate(input: CardPaymentPreviewInput) {
-    const ticket = ++latest.current;
+    setCardChanges((n) => n + 1);
     const result = await preview(input);
-    if (ticket !== latest.current) return;
     if (result.ok) setReview({ input, preview: result.preview });
     else {
       setFormError(result.error);
-      setReview(null);
+      back();
     }
   }
 
   function confirm() {
     if (!review) return;
     const { input, preview: shown } = review;
-    const extra = shown.needsMode && shown.extraPurchaseId ? { extraPurchaseId: shown.extraPurchaseId, mode } : {};
     void submit(async () => {
-      const result = await api.payCard(card.id, { amount: input.amount, paidOn: input.paidOn, fromAccountId: input.fromAccountId, ...extra, paymentId, expected: shown.signature });
+      const result = await api.payCard(card.id, { ...input, paymentId, expected: shown.signature });
       if (!result.ok && result.error === CARD_CHANGED) await recalculate(input);
       return result;
     });
   }
 
   function back() {
-    latest.current++;
-    setRefreshing(false);
-    setFormError(null);
     backToForm.current = true;
     setReview(null);
   }
@@ -151,25 +162,12 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
     onCancel();
   }
 
-  if (review) {
-    return (
-      <Breakdown
-        preview={review.preview}
-        today={today}
-        mode={mode}
-        onMode={setMode}
-        onTarget={(id) => void chooseTarget(id)}
-        busy={pending || refreshing}
-        pending={pending}
-        error={error ?? formError}
-        onConfirm={confirm}
-        onBack={back}
-      />
-    );
-  }
+  if (review) return <Breakdown preview={review.preview} today={today} pending={pending} error={error} onConfirm={confirm} onBack={back} />;
 
-  const thisMonth = shortcuts && BigInt(shortcuts.thisMonth) > 0n ? shortcuts.thisMonth : null;
-  const max = shortcuts && BigInt(shortcuts.max) > 0n ? shortcuts.max : null;
+  const minimum = shortcuts && BigInt(shortcuts.minimum) > 0n ? shortcuts.minimum : null;
+  const total = shortcuts && BigInt(shortcuts.total) > 0n ? shortcuts.total : null;
+  // Se ve elegida solo mientras el monto sea el suyo: al cambiar la fecha, el valor de la opción puede ser otro.
+  const isChosen = (option: Choice, amount: string) => choice === option && parseAmountInput(amountText) === amount;
   return (
     <form className={`${ui.card} ${form.form} ${styles.tall}`} onSubmit={handleContinue} noValidate aria-label={`Pagar tarjeta ${card.name}`}>
       <div className={styles.head}>
@@ -190,21 +188,24 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
           value={amountText}
           aria-invalid={formError ? 'true' : undefined}
           aria-describedby={formError ? errorId : undefined}
-          onChange={(e) => setAmountText(formatGroupedDigits(e.target.value))}
+          onChange={(e) => changeAmount(formatGroupedDigits(e.target.value), 'other')}
         />
-        {(thisMonth || max) && (
-          <div className={`${ui.chips} ${styles.shortcuts}`}>
-            {thisMonth && <Shortcut label="Lo de este mes" amount={thisMonth} onPick={setAmountText} />}
-            {max && <Shortcut label="Todo" amount={max} onPick={setAmountText} />}
+        {total && (
+          <div role="group" aria-label="Opciones de pago" className={`${ui.chips} ${styles.shortcuts}`}>
+            {minimum && <AmountChip label="Pago mínimo" amount={minimum} chosen={isChosen('minimum', minimum)} onPick={(text) => changeAmount(text, 'minimum')} />}
+            <AmountChip label="Pago total" amount={total} chosen={isChosen('total', total)} onPick={(text) => changeAmount(text, 'total')} />
+            <button type="button" className={`${ui.chip} ${styles.shortcut}`} aria-pressed={choice === 'other'} onClick={chooseOther}>
+              Otro valor
+            </button>
           </div>
         )}
       </div>
-      <ChipGroup label="Se pagó desde" options={accounts.map((a) => ({ value: a.id, label: a.name }))} value={accountId} onChange={setAccountId} />
+      <ChipGroup label="Se pagó desde" options={accounts.map((a) => ({ value: a.id, label: a.name }))} value={accountId} onChange={changeAccount} />
       <div className={ui.field}>
         <label className={ui.label} htmlFor="cpay-date">
           Fecha del pago
         </label>
-        <input id="cpay-date" type="date" className={ui.input} max={today} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
+        <input id="cpay-date" type="date" className={ui.input} max={today} value={paidOn} onChange={(e) => changeDate(e.target.value)} />
       </div>
       {formError && (
         <p id={errorId} role="alert" className={ui.alert}>
@@ -221,113 +222,69 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
   );
 }
 
-function Shortcut({ label, amount, onPick }: { label: string; amount: string; onPick: (text: string) => void }) {
+function AmountChip({ label, amount, chosen, onPick }: { label: string; amount: string; chosen: boolean; onPick: (text: string) => void }) {
   return (
-    <button type="button" className={`${ui.chip} ${styles.shortcut}`} onClick={() => onPick(formatGroupedDigits(amount))}>
+    <button type="button" className={`${ui.chip} ${styles.shortcut}`} aria-pressed={chosen} onClick={() => onPick(formatGroupedDigits(amount))}>
       <span>{label}</span>
       <span className={styles.shortcutAmount}>{money(amount)}</span>
     </button>
   );
 }
 
-/** Ayuda de «Terminar antes»: nombra la compra que sigue debiendo y dice si su fecha final cambia. */
-function shortenHelp(name: string, outcome: NonNullable<ReturnType<typeof extraOutcome>>): string {
-  if (outcome.SHORTEN.endDate === outcome.LOWER.endDate) return `${name} termina en la misma fecha, con una última cuota más pequeña.`;
-  return `Pagas las mismas cuotas, pero ${name} termina en ${monthAndYear(outcome.SHORTEN.endDate!)}. Te ahorras más intereses.`;
-}
-
-function Breakdown({ preview, today, mode, onMode, onTarget, busy, pending, error, onConfirm, onBack }: {
+function Breakdown({ preview, today, pending, error, onConfirm, onBack }: {
   preview: CardPaymentPreview;
   today: string;
-  mode: ExtraMode;
-  onMode: (mode: ExtraMode) => void;
-  onTarget: (purchaseId: string) => void;
-  busy: boolean;
   pending: boolean;
   error: string | null;
   onConfirm: () => void;
   onBack: () => void;
 }) {
   const titleId = useId();
-  const questionId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   // Quien usa lector de pantalla oye primero el total del desglose.
   useEffect(() => heading.current?.focus(), []);
-  const outcome = preview.needsMode ? extraOutcome(preview) : null;
-  const nameOf = (purchaseId: string) => preview.purchases.find((p) => p.purchaseId === purchaseId)?.description ?? preview.extraTargets.find((t) => t.purchaseId === purchaseId)?.description ?? '';
+  const purchases = preview.purchases.flatMap((p) => {
+    const split = purchaseSplit(p);
+    return split ? [{ id: p.purchaseId, ...split }] : [];
+  });
+  const advance = advanceLine(preview, today);
   return (
     <section className={`${ui.card} ${ui.stack} ${styles.tall}`} aria-labelledby={titleId}>
       <h2 id={titleId} ref={heading} tabIndex={-1} className={styles.reviewTitle}>
         Así se reparte tu pago de {money(preview.total)}
       </h2>
-      <ul className={styles.previewList}>
-        {preview.fees.map((f) => (
-          <li key={f.month} className={styles.splitRow}>
-            <strong>Manejo {formatMonthLong(f.month)}:</strong> {money(f.amount)}
-          </li>
-        ))}
-        {preview.purchases.map((p) => (
-          <li key={p.purchaseId} className={styles.splitRow}>
-            <strong>{p.description}:</strong> {money(BigInt(p.capital) + BigInt(p.extraCapital))} de capital y {money(p.interest)} de intereses
-            {p.paidOff && `. ${p.description} queda pagada.`}
-          </li>
-        ))}
-      </ul>
+      {preview.fees.length + purchases.length > 0 && (
+        <ul className={styles.previewList}>
+          {preview.fees.map((f) => (
+            <li key={f.month} className={styles.splitRow}>
+              <strong>Manejo {formatMonthLong(f.month)}:</strong> {money(f.amount)}
+            </li>
+          ))}
+          {purchases.map((p) => (
+            <li key={p.id} className={styles.splitRow}>
+              <strong>{p.label}</strong> {p.text}
+            </li>
+          ))}
+        </ul>
+      )}
+      {advance && <p className={`${styles.summary} ${styles.advance}`}>{advance}</p>}
       {BigInt(preview.pending) > 0n && <p className={styles.warning}>Queda vencido {money(preview.pending)}. Sigue vencido y el interés del próximo mes sube un poco.</p>}
       {preview.dueSoon && (
         <p className={styles.warning}>
           Te faltan {money(preview.dueSoon.amount)} que vencen el {formatDueDate(preview.dueSoon.dueDate, today)}. Si no los pagas antes, quedan vencidos y el interés del próximo mes sube un poco.
         </p>
       )}
-      {outcome && (
-        <div role="radiogroup" aria-labelledby={questionId} className={styles.choices}>
-          <p id={questionId} className={styles.question}>
-            Te sobran {money(preview.extraCapital)}. ¿Qué quieres hacer con esa plata?
-          </p>
-          <Choice value="SHORTEN" title="Terminar antes" help={shortenHelp(nameOf(outcome.purchaseId), outcome)} mode={mode} onMode={onMode} />
-          <Choice value="LOWER" title="Bajar la cuota" help={`Terminas en la misma fecha y la próxima cuota baja a ${money(outcome.LOWER.nextInstallment)}.`} mode={mode} onMode={onMode} />
-        </div>
-      )}
-      {preview.needsMode && preview.extraTargets.length > 1 && (
-        <div className={ui.field}>
-          <ChipGroup
-            label="¿A qué compra va la plata de más?"
-            options={preview.extraTargets.map((t) => ({ value: t.purchaseId, label: t.description }))}
-            value={preview.extraPurchaseId ?? ''}
-            onChange={onTarget}
-          />
-          <p className={styles.help}>Te sugerimos la de mayor interés.</p>
-        </div>
-      )}
       {error && (
         <p role="alert" className={ui.alert}>
           {error}
         </p>
       )}
-      <button type="button" className={ui.button} disabled={busy} onClick={onConfirm}>
+      <button type="button" className={ui.button} disabled={pending} onClick={onConfirm}>
         {pending ? 'Guardando…' : 'Sí, registrar el pago'}
       </button>
       <button type="button" className={ui.buttonGhost} disabled={pending} onClick={onBack}>
         Corregir
       </button>
     </section>
-  );
-}
-
-function Choice({ value, title, help, mode, onMode }: { value: ExtraMode; title: string; help: string; mode: ExtraMode; onMode: (mode: ExtraMode) => void }) {
-  const id = useId();
-  return (
-    <div className={styles.choice}>
-      <input id={id} type="radio" name="extra-mode" className={styles.choiceInput} checked={mode === value} aria-describedby={`${id}-help`} onChange={() => onMode(value)} />
-      <div className={styles.choiceText}>
-        {/* La etiqueta cubre toda la opción (ver CSS): se toca en cualquier parte, y su nombre es solo el título. */}
-        <label htmlFor={id} className={styles.choiceTitle}>
-          {title}
-        </label>
-        <span id={`${id}-help`} className={styles.help}>
-          {help}
-        </span>
-      </div>
-    </div>
   );
 }
