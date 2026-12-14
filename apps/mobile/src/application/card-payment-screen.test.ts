@@ -310,6 +310,23 @@ describe('el mismo pago con otros valores', () => {
     expect(await s.cards.payCard(cardId, { ...first, amount: '100000', expected: undefined })).toEqual({ ok: false, error: OTHER_VALUES });
     expect(await db.count('cardPayments')).toBe(1);
   });
+
+  it('con otra cuenta también avisa: no guarda otro pago ni deja creer que salió de esa cuenta', async () => {
+    const { cardId } = await setup();
+    await s.accounts.create({ name: 'Nu', type: 'DIGITAL', initialBalance: '500000' });
+    const other = (await s.accounts.list()).find((a) => a.name === 'Nu')!.id;
+    // Dos pagos parciales iguales a la misma cuota tienen la misma firma: solo la cuenta los distingue.
+    const shown = await s.cards.previewCardPayment(cardId, pay());
+    if (!shown.ok) throw new Error(shown.error);
+    const first = { ...pay(), paymentId: 'pago-1', expected: shown.preview.signature };
+    expect(await s.cards.payCard(cardId, first)).toEqual({ ok: true });
+    const saved = { payments: await db.getAll('cardPayments'), transactions: await db.getAll('transactions') };
+    expect(await s.cards.payCard(cardId, { ...first, fromAccountId: other })).toEqual({ ok: false, error: OTHER_VALUES });
+    expect({ payments: await db.getAll('cardPayments'), transactions: await db.getAll('transactions') }).toEqual(saved);
+    expect(await s.cards.payCard(cardId, first)).toEqual({ ok: true });
+    expect(await s.cards.undoLastCardPayment(cardId, { paymentId: 'pago-1' })).toEqual({ ok: true });
+    expect(await db.count('cardPayments')).toBe(0);
+  });
 });
 
 describe('borrar una compra que recibió plata de un pago nuevo', () => {

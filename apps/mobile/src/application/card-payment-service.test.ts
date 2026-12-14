@@ -332,6 +332,19 @@ describe('undoLastCardPayment', () => {
     expect(await db.count('cardPayments')).toBe(0);
   });
 
+  it.each(['SHORTEN', 'LOWER'] as const)('repetir un pago viejo (%s) desde su cuenta no hace nada; desde otra avisa, y se puede deshacer igual', async (extraMode) => {
+    const { cardId, purchaseId } = await setup();
+    const before = await state();
+    await seedOldPaymentWithMovements(cardId, purchaseId, extraMode);
+    const saved = { state: await state(), payments: await db.getAll('cardPayments') };
+    const again = input({ paymentId: 'viejo-1', amount: '324000' });
+    expect(await s.cards.payCard(cardId, again)).toEqual({ ok: true });
+    expect((await s.cards.payCard(cardId, { ...again, fromAccountId: 'otra' })).ok).toBe(false);
+    expect({ state: await state(), payments: await db.getAll('cardPayments') }).toEqual(saved);
+    expect(await s.cards.undoLastCardPayment(cardId, { paymentId: 'viejo-1' })).toEqual({ ok: true });
+    expect(await state()).toEqual(before);
+  });
+
   it('un segundo toque no deshace otro pago', async () => {
     const { cardId } = await setup();
     await s.cards.payCard(cardId, input());

@@ -742,6 +742,7 @@ export class CardService {
           existing.cardId === card.id &&
           existing.total.amount.toString() === String(input.amount).trim() &&
           isoDay(existing.paidOn) === input.paidOn &&
+          existing.fromAccountId === input.fromAccountId &&
           (input.expected === undefined || input.expected === signatureOf(existing.total, existing.paidOn, existing.allocations));
         if (!same) throw new AppError(OTHER_VALUES);
         return;
