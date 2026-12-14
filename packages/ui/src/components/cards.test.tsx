@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { purchaseSummary, validateCardForm, validatePurchaseForm, type CardFormValues, type CardsApi, type PurchaseFormValues } from '../lib/cards';
@@ -452,6 +452,24 @@ describe('CardsScreen', () => {
     it('vencida: dice qué cuota es y desde cuándo', () => {
       expect(row(advance({ commissionOwed: '0' }), '2026-12-20')).toEqual(['cuota 1 de 8 · Vencida el 18 dic: $125.000']);
       expect(screen.getByText('Vencida el 18 dic: $125.000')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['el día antes', '2026-12-17', 'Comisión $5.000 el 18 dic'],
+      ['el mismo día', '2026-12-18', 'Comisión $5.000 el 18 dic'],
+      ['el día después', '2026-12-19', 'Comisión vencida el 18 dic: $5.000'],
+    ])('la comisión %s de su fecha, con cuota por pagar y sin ella', (_, today, line) => {
+      expect(row(advance(), today)[1]).toBe(line);
+      cleanup();
+      expect(row(advance({ paidCount: 8, next: null }), today)).toEqual(['Solo falta por pagar:', line]);
+    });
+
+    it('la comisión vencida se destaca igual que la cuota vencida', () => {
+      row(advance(), '2026-12-20');
+      const installmentText = screen.getByText('Vencida el 18 dic: $125.000');
+      const commissionText = screen.getByText('Comisión vencida el 18 dic: $5.000');
+      expect(commissionText.tagName).toBe('STRONG');
+      expect(commissionText.className).toBe(installmentText.className);
     });
 
     it('la que vence hoy no está vencida', () => {

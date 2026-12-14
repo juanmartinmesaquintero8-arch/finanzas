@@ -107,9 +107,21 @@ function PurchaseStatus({ purchase: p, today }: { purchase: PurchaseView; today:
   return (
     <div>
       {p.next ? <NextInstallment next={p.next} count={p.installmentCount} today={today} /> : <p className={styles.meta}>Solo falta por pagar:</p>}
-      {commission && <p className={styles.meta}>{`Comisión ${formatMoneyCompact(p.commissionOwed)} el ${formatDueDate(p.firstDueDate, today)}`}</p>}
+      {commission && <CommissionLine amount={p.commissionOwed} dueDate={p.firstDueDate} today={today} />}
       {onlyInterest && <p className={styles.meta}>{`Intereses ${formatMoneyCompact(p.interestOwed)}`}</p>}
     </div>
+  );
+}
+
+/** La comisión se cobra en la fecha de la primera cuota: pasada esa fecha, se dice que venció. */
+function CommissionLine({ amount, dueDate, today }: { amount: string; dueDate: string; today: string }) {
+  const money = formatMoneyCompact(amount);
+  const date = formatDueDate(dueDate, today);
+  if (dueDate >= today) return <p className={styles.meta}>{`Comisión ${money} el ${date}`}</p>;
+  return (
+    <p className={styles.meta}>
+      <strong className={styles.late}>{`Comisión vencida el ${date}: ${money}`}</strong>
+    </p>
   );
 }
 

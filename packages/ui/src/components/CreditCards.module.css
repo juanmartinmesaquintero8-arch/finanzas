@@ -141,7 +141,7 @@
   text-transform: uppercase;
 }
 
-/* Una cuota vencida se distingue por peso y por el color del texto, sin un color nuevo. Si no cabe, baja entera de línea. */
+/* Una cuota o una comisión vencida se distingue por peso y por el color del texto, sin un color nuevo. Si no cabe, baja entera de línea. */
 .lateLine {
   text-wrap: wrap;
 }
