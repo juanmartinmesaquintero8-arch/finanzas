@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import type { CardsApi } from '../lib/cards';
 import { formatDueDate, formatMoneyCompact, formatMonthLong } from '../lib/format';
-import type { Account, CardView, InstallmentView, PurchaseView } from '../lib/types';
+import type { Account, CardView, NextInstallmentView, PurchaseView } from '../lib/types';
 import { ConfirmPanel, FeeAwareConfirmPanel } from './CardPanels';
 import { CardStatement } from './CardStatement';
 import styles from './CreditCards.module.css';
@@ -102,13 +102,16 @@ export function CardsScreen({ cards, accounts, today, api }: Props) {
 function PurchaseStatus({ purchase: p, today }: { purchase: PurchaseView; today: string }) {
   if (p.closedOn) return <p className={styles.meta}>Liquidada el {formatDueDate(p.closedOn, today)}</p>;
   const commission = BigInt(p.commissionOwed) > 0n;
-  const onlyInterest = !p.next && BigInt(p.interestOwed) > 0n;
-  if (!p.next && !commission && !onlyInterest) return <p className={styles.meta}>Pagada por completo</p>;
+  const overdueInterest = BigInt(p.interestOverdue);
+  // Mientras queda capital, el interés que aún no vence se ve solo en el extracto.
+  const otherInterest = p.next ? 0n : BigInt(p.interestOwed) - overdueInterest;
+  if (!p.next && !commission && overdueInterest === 0n && otherInterest === 0n) return <p className={styles.meta}>Pagada por completo</p>;
   return (
     <div>
       {p.next ? <NextInstallment next={p.next} count={p.installmentCount} today={today} /> : <p className={styles.meta}>Solo falta por pagar:</p>}
       {commission && <CommissionLine amount={p.commissionOwed} dueDate={p.firstDueDate} today={today} />}
-      {onlyInterest && <p className={styles.meta}>{`Intereses ${formatMoneyCompact(p.interestOwed)}`}</p>}
+      {overdueInterest > 0n && <LateLine text={`Intereses vencidos: ${formatMoneyCompact(overdueInterest)}`} />}
+      {otherInterest > 0n && <p className={styles.meta}>{`Intereses ${formatMoneyCompact(otherInterest)}`}</p>}
     </div>
   );
 }
@@ -118,22 +121,28 @@ function CommissionLine({ amount, dueDate, today }: { amount: string; dueDate: s
   const money = formatMoneyCompact(amount);
   const date = formatDueDate(dueDate, today);
   if (dueDate >= today) return <p className={styles.meta}>{`Comisión ${money} el ${date}`}</p>;
+  return <LateLine text={`Comisión vencida el ${date}: ${money}`} />;
+}
+
+function LateLine({ text }: { text: string }) {
   return (
     <p className={styles.meta}>
-      <strong className={styles.late}>{`Comisión vencida el ${date}: ${money}`}</strong>
+      <strong className={styles.late}>{text}</strong>
     </p>
   );
 }
 
-function NextInstallment({ next, count, today }: { next: InstallmentView; count: number; today: string }) {
-  const which = `cuota ${next.number} de ${count}`;
+function NextInstallment({ next, count, today }: { next: NextInstallmentView; count: number; today: string }) {
   const amount = formatMoneyCompact(next.capital);
   const date = formatDueDate(next.dueDate, today);
-  if (next.dueDate >= today) return <p className={`${styles.meta} ${styles.installment}`}>{`${which} · ${amount} el ${date}`}</p>;
   return (
-    <p className={`${styles.meta} ${styles.installment} ${styles.lateLine}`}>
-      {`${which} · `}
-      <strong className={styles.late}>{`Vencida el ${date}: ${amount}`}</strong>
+    <p className={`${styles.meta} ${styles.installment}`}>
+      <span>{`cuota ${next.number} de ${count}`}</span>
+      {/* El separador va con lo que sigue: si no cabe en la línea, bajan juntos y el punto no se ve. */}
+      <span>
+        <span className={styles.separator}> · </span>
+        {next.dueDate < today ? <strong className={styles.late}>{`Vencida el ${date}: ${amount}`}</strong> : `${amount} el ${date}`}
+      </span>
     </p>
   );
 }

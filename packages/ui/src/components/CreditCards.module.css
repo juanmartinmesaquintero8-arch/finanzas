@@ -132,22 +132,37 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* «cuota 1 de 8 · …» va en su propia línea: se ve con mayúscula inicial, como las demás. */
+/*
+ * «cuota 1 de 8 · …» va en su propia línea, con mayúscula inicial como las demás. Si no cabe, lo que sigue baja entero.
+ * Cada parte reserva a su izquierda el espacio del separador; el de la primera columna queda recortado, así que el
+ * punto solo se ve entre dos partes de la misma línea.
+ */
 .installment {
-  text-wrap: balance;
+  --separator: 0.9em;
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: calc(-1 * var(--separator));
+  clip-path: inset(0 0 0 var(--separator));
 }
 
-.installment::first-letter {
+.installment > span {
+  position: relative;
+  padding-left: var(--separator);
+}
+
+.installment > span:first-child::first-letter {
   text-transform: uppercase;
 }
 
-/* Una cuota o una comisión vencida se distingue por peso y por el color del texto, sin un color nuevo. Si no cabe, baja entera de línea. */
-.lateLine {
-  text-wrap: wrap;
+.separator {
+  position: absolute;
+  left: 0;
+  width: var(--separator);
+  text-align: center;
 }
 
+/* Lo vencido se distingue por peso y por el color del texto, sin un color nuevo. */
 .late {
-  display: inline-block;
   color: var(--text);
   font-weight: 700;
 }

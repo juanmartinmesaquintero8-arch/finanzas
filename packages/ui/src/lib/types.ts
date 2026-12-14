@@ -163,6 +163,9 @@ export interface InstallmentView {
   total: string;
 }
 
+/** La cuota que sigue en una compra: solo su capital, como en el extracto. El interés va aparte. */
+export type NextInstallmentView = Pick<InstallmentView, 'number' | 'dueDate' | 'capital'>;
+
 export interface PurchaseView {
   id: string;
   cardId: string;
@@ -182,8 +185,10 @@ export interface PurchaseView {
   commissionOwed: string;
   /** Interés ya fijado que falta por pagar: en la tarjeta se ve en el extracto, no en cada cuota. */
   interestOwed: string;
-  /** La primera cuota con capital por pagar, con solo lo que le falta; null si ya no se debe capital o está liquidada. */
-  next: InstallmentView | null;
+  /** La parte de `interestOwed` que ya venció. */
+  interestOverdue: string;
+  /** La primera cuota con capital por pagar, con solo el capital que le falta; null si ya no se debe capital o está liquidada. */
+  next: NextInstallmentView | null;
   /** Cuotas con su capital ya pagado (las anteriores a `next`) y cuotas que tiene hoy (terminar antes las reduce). */
   paidCount: number;
   installmentCount: number;

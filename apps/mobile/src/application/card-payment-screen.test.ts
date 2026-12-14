@@ -127,7 +127,7 @@ describe('la lista con pagos nuevos', () => {
     const card = await cardView();
     expect(card.overdue).toBe('0');
     expect(card.lastCardPayment).toBeNull();
-    expect(card.purchases[0]).toMatchObject({ paidCount: 0, installmentCount: 12, next: { number: 1, dueDate: '2026-04-15', total: '124000' } });
+    expect(card.purchases[0]).toMatchObject({ paidCount: 0, installmentCount: 12, next: { number: 1, dueDate: '2026-04-15', capital: '100000' }, interestOwed: '24000', interestOverdue: '0' });
   });
 
   it('lo vencido se suma al día de hoy', async () => {
@@ -141,7 +141,8 @@ describe('la lista con pagos nuevos', () => {
     expect(await s.cards.payCard(cardId, { ...pay(), paymentId: 'pago-1' })).toEqual({ ok: true });
     const card = await cardView();
     expect(card.lastCardPayment).toEqual({ id: 'pago-1', total: '50000', paidOn: '2026-04-15' });
-    expect(card.purchases[0]!.next).toEqual({ number: 1, dueDate: '2026-04-15', capital: '74000', interest: '0', total: '74000' });
+    expect(card.purchases[0]!.interestOwed).toBe('0');
+    expect(card.purchases[0]!.next).toEqual({ number: 1, dueDate: '2026-04-15', capital: '74000' });
   });
 
   it('con las cuotas 2 y 3 adelantadas, la próxima es la 4 con todo su capital, aunque la 2 y la 3 aún vayan a tener intereses', async () => {
@@ -181,6 +182,16 @@ describe('la lista con pagos nuevos', () => {
     const interest = Object.fromEntries((await cardView()).purchases.map((p) => [p.description, p.interestOwed]));
     // Nevera 24.000 + 22.000 y Silla 6.000 + 4.000 (cuotas 1 y 2); Mesa 10.000, aún sin facturar; Sofá no cobra intereses.
     expect(interest).toEqual({ Nevera: '46000', Silla: '10000', Mesa: '10000', Sofá: '0' });
+    // De eso, vencido solo el de la cuota 1, del 15 de abril.
+    const overdue = Object.fromEntries((await cardView()).purchases.map((p) => [p.description, p.interestOverdue]));
+    expect(overdue).toEqual({ Nevera: '24000', Silla: '6000', Mesa: '0', Sofá: '0' });
+  });
+
+  it('el interés de una cuota está vencido desde el día después de su fecha', async () => {
+    await setup();
+    expect((await cardView()).purchases[0]!.interestOverdue).toBe('0');
+    now = new Date('2026-04-16T17:00:00Z');
+    expect((await cardView()).purchases[0]!.interestOverdue).toBe('24000');
   });
 
   it('un pago viejo que terminaba antes sigue reduciendo las cuotas que se ven', async () => {

@@ -32,7 +32,8 @@ const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
   commission: '0',
   commissionOwed: '0',
   interestOwed: '0',
-  next: { number: 4, dueDate: '2026-11-15', capital: '100000', interest: '18000', total: '118000' },
+  interestOverdue: '0',
+  next: { number: 4, dueDate: '2026-11-15', capital: '100000' },
   ...over,
 });
 
@@ -191,10 +192,10 @@ describe('la tarjeta en la lista', () => {
   });
 
   it('una cuota pagada en parte muestra solo lo que falta de su capital', () => {
-    const partial = purchase({ paidCount: 1, installmentCount: 10, next: { number: 2, dueDate: '2026-11-15', capital: '74000', interest: '0', total: '74000' } });
+    const partial = purchase({ paidCount: 1, installmentCount: 10, next: { number: 2, dueDate: '2026-11-15', capital: '74000' } });
     setup([card({ purchases: [partial] })]);
     expect(screen.getByText('Pagadas 1 · faltan 9')).toBeInTheDocument();
-    expect(screen.getByText('cuota 2 de 10 · $74.000 el 15 nov')).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'cuota 2 de 10 · $74.000 el 15 nov')).toBeInTheDocument();
   });
 
   it('sin deuda ni manejo no ofrece pagar', () => {

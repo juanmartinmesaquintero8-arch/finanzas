@@ -200,10 +200,21 @@ function byPendingFirst(a: PurchaseView, b: PurchaseView): number {
   return (a.next?.dueDate ?? a.firstDueDate).localeCompare(b.next?.dueDate ?? b.firstDueDate);
 }
 
-/** Interés ya facturado que falta, por id de compra. Recorre lo debido una sola vez para toda la tarjeta. */
-function billedInterest(due: readonly DueItem[]): Map<string, bigint> {
-  const byPurchase = new Map<string, bigint>();
-  for (const i of due) if (i.kind === 'INTEREST' && i.purchaseId) byPurchase.set(i.purchaseId, (byPurchase.get(i.purchaseId) ?? 0n) + i.amount.amount);
+/** Interés ya facturado que falta de una compra y, de ese, el que ya venció. */
+interface BilledInterest {
+  total: bigint;
+  overdue: bigint;
+}
+const NO_INTEREST: BilledInterest = { total: 0n, overdue: 0n };
+
+/** El interés facturado de cada compra, por su id. Recorre lo debido una sola vez para toda la tarjeta. */
+function billedInterest(due: readonly DueItem[]): Map<string, BilledInterest> {
+  const byPurchase = new Map<string, BilledInterest>();
+  for (const i of due) {
+    if (i.kind !== 'INTEREST' || !i.purchaseId) continue;
+    const { total, overdue } = byPurchase.get(i.purchaseId) ?? NO_INTEREST;
+    byPurchase.set(i.purchaseId, { total: total + i.amount.amount, overdue: i.overdue ? overdue + i.amount.amount : overdue });
+  }
   return byPurchase;
 }
 
@@ -212,9 +223,9 @@ function billedInterest(due: readonly DueItem[]): Map<string, bigint> {
  * La próxima cuota es la primera con capital por pagar, y las anteriores a ella cuentan como pagadas: el interés
  * que aún puedan deber se cobra aparte, en el extracto.
  */
-function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, interestBilled: bigint): PurchaseView {
+function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, billed: BilledInterest): PurchaseView {
   if (!balance) {
-    return { ...purchaseFields(p), paidCount: p.paidInstallments, installmentCount: p.installments, next: null, commissionOwed: '0', interestOwed: '0' };
+    return { ...purchaseFields(p), paidCount: p.paidInstallments, installmentCount: p.installments, next: null, commissionOwed: '0', interestOwed: '0', interestOverdue: '0' };
   }
   const { schedule } = balance;
   const index = schedule.findIndex((r) => r.capitalDue.greaterThan(r.capitalPaid));
@@ -228,16 +239,15 @@ function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, i
           number: row.number,
           dueDate: isoDay(row.dueDate),
           capital: row.capitalDue.subtract(row.capitalPaid).amount.toString(),
-          interest: row.interestDue.subtract(row.interestPaid).amount.toString(),
-          total: row.remaining.amount.toString(),
         }
       : null,
     commissionOwed: balance.commissionOwed.amount.toString(),
-    interestOwed: (interestBilled + balance.unbilledInterest.amount).toString(),
+    interestOwed: (billed.total + balance.unbilledInterest.amount).toString(),
+    interestOverdue: billed.overdue.toString(),
   };
 }
 
-function purchaseFields(p: CardPurchase): Omit<PurchaseView, 'next' | 'paidCount' | 'installmentCount' | 'commissionOwed' | 'interestOwed'> {
+function purchaseFields(p: CardPurchase): Omit<PurchaseView, 'next' | 'paidCount' | 'installmentCount' | 'commissionOwed' | 'interestOwed' | 'interestOverdue'> {
   return {
     id: p.id,
     cardId: p.cardId,
@@ -357,7 +367,7 @@ export class CardService {
     const snapshot = cardSnapshot(card, own, ownPayments, today);
     const balances = new Map(snapshot.balances.map((b) => [b.purchase.id, b]));
     const interest = billedInterest(snapshot.due);
-    const views = own.map((p) => toPurchaseView(p, balances.get(p.id), interest.get(p.id) ?? 0n)).sort(byPendingFirst);
+    const views = own.map((p) => toPurchaseView(p, balances.get(p.id), interest.get(p.id) ?? NO_INTEREST)).sort(byPendingFirst);
     const overdue = snapshot.due.filter((i) => i.overdue);
     const statement = cardStatement(card, own, ownPayments, today, CURRENCY, snapshot);
     const payable = statement.totalPayment.isPositive(); // El pago total del extracto es `maxPayment`.

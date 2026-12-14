@@ -19,9 +19,12 @@ const LOST = 'Dejarás de ver 2 cuotas de manejo por $36.000.';
 const inst = (number: number, dueDate: string, total = '118000') => ({ number, dueDate, capital: '100000', interest: '18000', total });
 const preview: PurchasePreview = { totalCount: 2, remainingCount: 2, installments: [inst(1, '2026-12-15'), inst(2, '2027-01-15')], totalInterest: '36000', totalToPay: '236000' };
 
+/** La próxima cuota de una compra: solo su capital. */
+const next = (number: number, dueDate: string) => ({ number, dueDate, capital: '100000' });
+
 const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
   id: 'p1', cardId: 'c1', description: 'Nevera', category: 'Hogar', amount: '1200000', installments: 12, paidInstallments: 0, purchaseDate: '2026-08-02', firstDueDate: '2026-09-15',
-  monthlyRatePpm: 20000, closedOn: null, dueDayAnchor: 15, paidCount: 0, installmentCount: 12, commission: '0', commissionOwed: '0', interestOwed: '0', next: inst(1, '2026-12-15'), ...over,
+  monthlyRatePpm: 20000, closedOn: null, dueDayAnchor: 15, paidCount: 0, installmentCount: 12, commission: '0', commissionOwed: '0', interestOwed: '0', interestOverdue: '0', next: next(1, '2026-12-15'), ...over,
 });
 const card = (over: Partial<CardView> = {}): CardView => ({
   id: 'c1', name: 'Visa', dueDay: 15, cutDay: 5, paymentAccountId: 'bc', feeKind: 'FIXED_MONTHLY', feeAmount: '18000', rateBasis: 'MV', rateText: '2', monthlyRatePpm: 20000, chargesInterest: true, debt: '900000',
@@ -109,9 +112,13 @@ describe('I3, I5, M3, M4 en la lista', () => {
   });
 
   it('M4: una cuota vencida lo dice; la que vence hoy no', () => {
-    setup(card({ purchases: [purchase({ next: inst(1, '2026-10-05') }), purchase({ id: 'p2', description: 'Hoy', next: inst(1, TODAY) })] }));
-    expect(screen.getByText('Vencida el 5 oct: $100.000')).toBeInTheDocument();
-    expect(screen.getByText('cuota 1 de 12 · $100.000 el 8 nov')).toBeInTheDocument();
+    const statement = { dueDate: TODAY, period: { from: '2026-09-26', to: '2026-10-25' }, installments: '200000', interest: '0', fees: '0', commissions: '0', advance: '0', minimumPayment: '200000', totalPayment: '2400000' };
+    const late = purchase({ firstDueDate: '2026-10-08', next: next(1, '2026-10-08') });
+    const dueToday = purchase({ id: 'p2', description: 'Hoy', firstDueDate: TODAY, next: next(1, TODAY) });
+    setup(card({ dueDay: 8, cutDay: 25, debt: '2400000', overdue: '100000', pendingFees: [], statement, purchases: [late, dueToday] }));
+    expect(screen.getByText('Vencido $100.000')).toBeInTheDocument();
+    expect(screen.getByText('Vencida el 8 oct: $100.000')).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'cuota 1 de 12 · $100.000 el 8 nov')).toBeInTheDocument();
   });
 
   it('I6: borrar una compra avisa lo que se pierde y espera el cálculo', async () => {

@@ -141,7 +141,7 @@ describe('payCard: reparte un pago y lo guarda en una sola escritura', () => {
     const commitments = (await s.summary.projection('2027-12-31')).commitments.filter((c) => c.scheduledExpenseId === purchaseId);
     expect(commitments).toHaveLength(9);
     expect(commitments[0]!.description).toBe('Nevera (cuota 2/10)');
-    expect((await s.cards.list())[0]!.purchases[0]).toMatchObject({ paidCount: 1, installmentCount: 10, next: { number: 2, dueDate: '2026-05-15', total: '118000' } });
+    expect((await s.cards.list())[0]!.purchases[0]).toMatchObject({ paidCount: 1, installmentCount: 10, next: { number: 2, dueDate: '2026-05-15', capital: '100000' } });
     expect(await s.cards.paymentShortcuts(cardId, '2026-04-15')).toEqual({ ok: true, thisMonth: '0', max: '900000' });
     now = MAY_10;
     expect(await s.cards.paymentShortcuts(cardId, '2026-05-10')).toEqual({ ok: true, thisMonth: '118000', max: '918000' });
@@ -156,7 +156,7 @@ describe('payCard: reparte un pago y lo guarda en una sola escritura', () => {
     expect(commitments).toHaveLength(11);
     // 900.000 / 11 = 81.818 (las 2 primeras llevan 81.819) + interés sobre 900.000 al 2 %.
     expect(commitments[0]!.amount.amount).toBe(String(81_819 + 18_000));
-    expect((await s.cards.list())[0]!.purchases[0]).toMatchObject({ paidCount: 1, installmentCount: 12, next: { number: 2, dueDate: '2026-05-15', total: '99819' } });
+    expect((await s.cards.list())[0]!.purchases[0]).toMatchObject({ paidCount: 1, installmentCount: 12, next: { number: 2, dueDate: '2026-05-15', capital: '81819' } });
     expect(await s.cards.paymentShortcuts(cardId, '2026-04-15')).toEqual({ ok: true, thisMonth: '0', max: '900000' });
     now = MAY_10;
     expect(await s.cards.paymentShortcuts(cardId, '2026-05-10')).toEqual({ ok: true, thisMonth: '99819', max: '918000' });

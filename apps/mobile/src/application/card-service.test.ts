@@ -277,7 +277,10 @@ describe('payInstallment', () => {
     const p = await newPurchase(card.id);
     await s.cards.payInstallment(p.id, pay({ interest: '25000' }));
     expect((await db.get('transactions', `ci-${p.id}-1`))!.amount).toBe('25000');
-    expect((await s.cards.list())[0]!.purchases[0]!.next).toMatchObject({ number: 2, interest: '22000' });
+    expect((await s.cards.list())[0]!.purchases[0]!.next).toMatchObject({ number: 2, capital: '100000' });
+    // La cuota 2 sigue valiendo 100.000 + 22.000.
+    const next = (await s.summary.projection('2026-05-31')).commitments.find((c) => c.description === 'Nevera (cuota 2/12)');
+    expect(next!.amount.amount).toBe('122000');
   });
 
   it('rechaza un interés negativo o inválido', async () => {

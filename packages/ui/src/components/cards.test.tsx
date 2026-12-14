@@ -46,7 +46,8 @@ const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
   commission: '0',
   commissionOwed: '0',
   interestOwed: '0',
-  next: installment(4, '2026-12-15', '118000', '100000', '18000'),
+  interestOverdue: '0',
+  next: { number: 4, dueDate: '2026-12-15', capital: '100000' },
   ...over,
 });
 
@@ -406,7 +407,7 @@ describe('CardsScreen', () => {
     setup();
     expect(screen.getByRole('heading', { name: 'Visa Bancolombia' })).toBeInTheDocument();
     expect(screen.getByText('Debes en total $900.000')).toBeInTheDocument();
-    expect(screen.getByText('cuota 4 de 12 · $100.000 el 15 dic')).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'cuota 4 de 12 · $100.000 el 15 dic')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Agregar compra en Visa Bancolombia' })).toBeInTheDocument();
     expect(screen.getByText('Pagadas 3 · faltan 9')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pagar tarjeta Visa Bancolombia' })).toBeInTheDocument();
@@ -434,7 +435,7 @@ describe('CardsScreen', () => {
         firstDueDate: '2026-12-18',
         commission: '5000',
         commissionOwed: '5000',
-        next: installment(1, '2026-12-18', '145000', '125000', '20000'),
+        next: { number: 1, dueDate: '2026-12-18', capital: '125000' },
         ...over,
       });
     /** Los textos de la fila, sin los botones. */
@@ -446,7 +447,6 @@ describe('CardsScreen', () => {
 
     it('dice qué cuota sigue, solo su capital, y la comisión en su propia línea', () => {
       expect(row(advance(), '2026-12-01')).toEqual(['cuota 1 de 8 · $125.000 el 18 dic', 'Comisión $5.000 el 18 dic']);
-      expect(screen.queryByText(/145\.000/)).toBeNull();
     });
 
     it('vencida: dice qué cuota es y desde cuándo', () => {
@@ -477,7 +477,7 @@ describe('CardsScreen', () => {
     });
 
     it('con cuotas adelantadas, el número de cuota y las pagadas cuentan lo mismo', () => {
-      const p = advance({ paidCount: 3, commissionOwed: '0', next: installment(4, '2027-03-18', '145000', '125000', '20000') });
+      const p = advance({ paidCount: 3, commissionOwed: '0', next: { number: 4, dueDate: '2027-03-18', capital: '125000' } });
       expect(row(p, '2026-12-01')).toEqual(['cuota 4 de 8 · $125.000 el 18 mar 2027']);
       expect(screen.getByText('Pagadas 3 · faltan 5')).toBeInTheDocument();
     });
@@ -493,6 +493,33 @@ describe('CardsScreen', () => {
     ])('con todo el capital pagado pero faltando %s, dice qué falta', (_, over, lines) => {
       expect(row(advance({ paidCount: 8, next: null, ...over }), '2026-12-01')).toEqual(lines);
       expect(screen.queryByText('Pagada por completo')).toBeNull();
+    });
+
+    it('los intereses vencidos van en su propia línea, con próxima cuota o sin ella', () => {
+      const owed = { commissionOwed: '0', interestOwed: '30000', interestOverdue: '20000' };
+      // Con próxima cuota, lo que aún no vence (10.000) se ve solo en el extracto.
+      expect(row(advance({ ...owed, paidCount: 1, next: { number: 2, dueDate: '2027-01-18', capital: '125000' } }), '2026-12-20')).toEqual(['cuota 2 de 8 · $125.000 el 18 ene 2027', 'Intereses vencidos: $20.000']);
+      cleanup();
+      // Sin capital por pagar, las dos líneas suman lo que falta: 20.000 + 10.000.
+      expect(row(advance({ ...owed, paidCount: 8, next: null }), '2026-12-20')).toEqual(['Solo falta por pagar:', 'Intereses vencidos: $20.000', 'Intereses $10.000']);
+      cleanup();
+      expect(row(advance({ ...owed, interestOwed: '20000', paidCount: 8, next: null }), '2026-12-20')).toEqual(['Solo falta por pagar:', 'Intereses vencidos: $20.000']);
+    });
+
+    it('los intereses vencidos se destacan igual que la comisión vencida', () => {
+      row(advance({ interestOwed: '20000', interestOverdue: '20000' }), '2026-12-20');
+      const interestText = screen.getByText('Intereses vencidos: $20.000');
+      expect(interestText.tagName).toBe('STRONG');
+      expect(interestText.className).toBe(screen.getByText('Comisión vencida el 18 dic: $5.000').className);
+    });
+
+    it.each([
+      ['por vencer', '2026-12-01', '$125.000 el 18 dic'],
+      ['vencida', '2026-12-20', 'Vencida el 18 dic: $125.000'],
+    ])('el separador de una cuota %s va pegado a lo que sigue, no al final de la primera parte', (_, today, rest) => {
+      row(advance({ commissionOwed: '0' }), today);
+      const separator = screen.getByText('·');
+      expect(separator.parentElement?.textContent).toBe(` · ${rest}`);
     });
 
     it('mientras queda capital, los intereses no se repiten en la fila: van en el extracto', () => {
