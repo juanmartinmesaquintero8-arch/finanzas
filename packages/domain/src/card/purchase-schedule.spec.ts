@@ -92,7 +92,7 @@ describe('purchaseSchedule: propiedades frente a buildInstallmentPlan', () => {
         expect(schedule).toHaveLength(N);
         // Con cualquier fecha de hoy, sin eventos nada cambia.
         const today = new Date(Date.UTC(2026, Number(next(60n)), 1));
-        expect(purchaseSchedule(purchase, [], cutDay, today).map((x) => x.interestDue.amount)).toEqual(plan.map((x) => x.interest.amount));
+        expect(purchaseSchedule(purchase, [], cutDay, today, purchase.firstDueDate.getUTCDate()).map((x) => x.interestDue.amount)).toEqual(plan.map((x) => x.interest.amount));
         schedule.forEach((s, k) => {
           expect(s.number).toBe(plan[k].number);
           expect(s.dueDate).toEqual(plan[k].dueDate);
@@ -182,7 +182,7 @@ describe('purchaseSchedule: casos', () => {
     // 1.200.000 − 36.000 = 1.164.000 → 23.280.
     expect(s1[2].interestDue).toBe(23_280n);
     // Mirado el 1 de marzo, el corte del 15 de marzo aún no llega: se proyecta pagando lo anterior a tiempo.
-    expect(purchaseSchedule(purchase, [p1], undefined, d('2026-03-01'))[2].interestDue.amount).toBe(20_000n);
+    expect(purchaseSchedule(purchase, [p1], undefined, d('2026-03-01'), 15)[2].interestDue.amount).toBe(20_000n);
 
     // Segundo pago el 1 de marzo: primero cierra lo que faltaba de la cuota 1.
     const p2 = pay(2, d('2026-03-01'), [inst(1, 0, 64_000), inst(2, 23_280, 12_720)]);
@@ -199,7 +199,7 @@ describe('purchaseSchedule: casos', () => {
     const p2 = pay(2, d('2026-03-01'), [inst(1, 0, 64_000), inst(2, 23_280, 12_720)]);
     const p3 = pay(3, d('2026-03-10'), [inst(2, 0, 87_280), extra(412_720)], 'SHORTEN');
     const before = computeSchedule(purchase, []);
-    const s = purchaseSchedule(purchase, [p1, p2, p3], undefined, d('2026-03-10'));
+    const s = purchaseSchedule(purchase, [p1, p2, p3], undefined, d('2026-03-10'), 15);
     // B = 1.000.000 − 412.720 = 587.280 → ceil(587.280 / 100.000) = 6 cuotas (3 a 8).
     expect(s.map((x) => x.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(s.slice(2).map((x) => x.capitalDue.amount)).toEqual([100_000n, 100_000n, 100_000n, 100_000n, 100_000n, 87_280n]);
@@ -217,7 +217,7 @@ describe('purchaseSchedule: casos', () => {
     const p1 = pay(1, d('2026-02-15'), [inst(1, 24_000, 36_000)]);
     const p2 = pay(2, d('2026-03-01'), [inst(1, 0, 64_000), inst(2, 23_280, 12_720)]);
     const p3 = pay(3, d('2026-03-10'), [inst(2, 0, 87_280), extra(412_720)], 'LOWER');
-    const s = purchaseSchedule(purchase, [p1, p2, p3], undefined, d('2026-03-10'));
+    const s = purchaseSchedule(purchase, [p1, p2, p3], undefined, d('2026-03-10'), 15);
     expect(s).toHaveLength(12);
     expect(s.slice(2).every((x) => x.capitalDue.amount === 58_728n)).toBe(true);
     expect(s[2].interestDue.amount).toBe(11_746n);
@@ -253,7 +253,7 @@ describe('purchaseSchedule: casos', () => {
     // Al corte del 20 ene se deben 1.000.000 → 20.000.
     expect(s[0].interestDue.amount).toBe(20_000n);
     // El mismo pago después del corte ya no baja la cuota 1.
-    const late = purchaseSchedule(purchase, [pay(1, d('2026-01-21'), [extra(200_000)], 'SHORTEN')], 20, d('2026-01-21'));
+    const late = purchaseSchedule(purchase, [pay(1, d('2026-01-21'), [extra(200_000)], 'SHORTEN')], 20, d('2026-01-21'), 5);
     expect(late[0].interestDue.amount).toBe(24_000n);
     expect(late[1].interestDue.amount).toBe(18_000n);
   });
@@ -288,12 +288,12 @@ describe('purchaseSchedule: casos', () => {
     const purchase = make();
     // Primer evento de la tarjeta el 1 abr, en otra compra. Cortes de las cuotas 2 y 3: 15 feb y 15 mar (antes) → como hoy.
     const other = pay(1, d('2026-04-01'), [inst(1, 0, 1, 'otra')]);
-    const s = purchaseSchedule(purchase, [other], undefined, d('2026-04-20'));
+    const s = purchaseSchedule(purchase, [other], undefined, d('2026-04-20'), 15);
     expect(s.slice(0, 3).map((x) => x.interestDue.amount)).toEqual([24_000n, 22_000n, 20_000n]);
     // Cuota 4 (corte 15 abr, después del primer evento): las cuotas 1 a 3 sin pagar siguen en la base → 24.000.
     expect(s[3].interestDue.amount).toBe(24_000n);
     // Sin eventos en la tarjeta todo queda como hoy.
-    expect(purchaseSchedule(purchase, [], undefined, d('2026-04-20')).map((x) => x.interestDue.amount)).toEqual(
+    expect(purchaseSchedule(purchase, [], undefined, d('2026-04-20'), 15).map((x) => x.interestDue.amount)).toEqual(
       buildInstallmentPlan(purchase).map((x) => x.interest.amount),
     );
   });
@@ -316,7 +316,7 @@ describe('purchaseSchedule: casos', () => {
 describe('purchaseSchedule exige el día de hoy', () => {
   it('sin `on` falla con un error claro en vez de dar intereses sin proyectar', () => {
     // @ts-expect-error `on` es obligatorio
-    expect(() => purchaseSchedule(make(), [], undefined)).toThrow('Falta el día de hoy para calcular las cuotas');
+    expect(() => purchaseSchedule(make(), [], undefined, undefined, 15)).toThrow('Falta el día de hoy para calcular las cuotas');
   });
   it('la versión sin `on` no se exporta desde el paquete', async () => {
     const domain = await import('../index');
@@ -343,6 +343,6 @@ describe('capitalAdvanced: capital pagado cuando la cuota aún no estaba factura
     const pays = [pay(1, d('2026-02-01'), [inst(1, 0, 100_000)])];
     expect(advanced(computeSchedule(purchase, pays, undefined, d('2026-02-01'), 15))[0]).toBe(100_000n);
     // Sin el día de pago de la tarjeta se usa el de la compra: mismo resultado.
-    expect(advanced(purchaseSchedule(purchase, pays, undefined, d('2026-02-01')))[0]).toBe(100_000n);
+    expect(advanced(computeSchedule(purchase, pays, undefined, d('2026-02-01')))[0]).toBe(100_000n);
   });
 });

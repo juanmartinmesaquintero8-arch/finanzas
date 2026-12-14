@@ -210,6 +210,7 @@ export function computeSchedule(
 /**
  * Cuotas de una compra con los pagos aplicados, al día `on` (hoy, día calendario de Colombia como fecha UTC
  * a medianoche). `on` es obligatorio: sin él, los intereses de las cuotas aún sin corte no se proyectan.
+ * `dueDay`, el día de pago de la tarjeta, también: con el de la compra se podría contar mal el adelanto.
  * Las reglas están en `computeSchedule`.
  */
 export function purchaseSchedule(
@@ -217,7 +218,7 @@ export function purchaseSchedule(
   payments: readonly CardPayment[],
   cutDay: number | undefined,
   on: Date,
-  dueDay?: number,
+  dueDay: number,
 ): ScheduledInstallment[] {
   assertDomain(on instanceof Date && !Number.isNaN(on.getTime()), 'Falta el día de hoy para calcular las cuotas');
   return computeSchedule(purchase, payments, cutDay, on, dueDay);
