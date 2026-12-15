@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { advanceLine, CARD_CHANGED, newPaymentId, purchaseSplit, type CardsApi } from '../lib/cards';
+import { CARD_CHANGED, newPaymentId, purchaseSplit, type CardsApi } from '../lib/cards';
 import { formatDueDate, formatGroupedDigits, formatMoneyCompact, formatMonthLong, parseAmountInput } from '../lib/format';
 import type { Account, CardPaymentPreview, CardPaymentPreviewInput, CardPaymentPreviewResult, CardView } from '../lib/types';
 import { useSubmit } from '../lib/use-submit';
@@ -238,10 +238,9 @@ function Breakdown({ preview, origin, today, pending, error, onConfirm, onBack }
   // Quien usa lector de pantalla oye primero el total del desglose.
   useEffect(() => heading.current?.focus(), []);
   const purchases = preview.purchases.flatMap((p) => {
-    const split = purchaseSplit(p);
+    const split = purchaseSplit(p, today);
     return split ? [{ id: p.purchaseId, ...split }] : [];
   });
-  const advance = advanceLine(preview, today);
   return (
     <section className={`${ui.card} ${ui.stack} ${styles.tall}`} aria-labelledby={titleId}>
       <div className={styles.reviewHead}>
@@ -266,7 +265,6 @@ function Breakdown({ preview, origin, today, pending, error, onConfirm, onBack }
           ))}
         </ul>
       )}
-      {advance && <p className={`${styles.summary} ${styles.advance}`}>{advance}</p>}
       {BigInt(preview.pending) > 0n && <p className={styles.warning}>Queda vencido {money(preview.pending)}. Sigue vencido y el interés del próximo mes sube un poco.</p>}
       {preview.dueSoon && (
         <p className={styles.warning}>

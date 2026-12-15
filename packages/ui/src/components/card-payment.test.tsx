@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { advanceLine, CARD_CHANGED, type CardsApi } from '../lib/cards';
+import { CARD_CHANGED, purchaseSplit, type CardsApi } from '../lib/cards';
 import type { Account, CardPaymentInput, CardPaymentPreview, CardView, PurchaseView } from '../lib/types';
 import { CardsScreen } from './CardsScreen';
 
@@ -77,9 +77,9 @@ const preview = (over: Partial<CardPaymentPreview> = {}): CardPaymentPreview => 
   total: '136000',
   max: '936000',
   fees: [{ month: '2026-10', amount: '18000' }],
-  purchases: [{ purchaseId: 'p1', description: 'Nevera', commission: '0', interest: '18000', capital: '100000', advanceCapital: '0', paidOff: false }],
-  advance: '0',
-  advanceDueDates: [],
+  purchases: [
+    { purchaseId: 'p1', description: 'Nevera', commission: '0', interest: '18000', capital: '100000', advanceCapital: '0', advanceDueDates: [], extra: '0', lowered: null, paidOff: false },
+  ],
   pending: '0',
   dueSoon: null,
   signature: 'firma-exacta',
@@ -94,16 +94,19 @@ const purchaseLine = (over: Partial<PurchaseLine>): PurchaseLine => ({
   interest: '0',
   capital: '0',
   advanceCapital: '0',
+  advanceDueDates: [],
+  extra: '0',
+  lowered: null,
   paidOff: false,
   ...over,
 });
 
-/** Paga 336.000: lo del mes y 200.000 de adelanto de las próximas dos cuotas. */
+/** Paga 336.000: lo del mes, 100.000 al pago siguiente y 100.000 que bajan las 10 cuotas que siguen a 90.000. */
 const withAdvance = preview({
   total: '336000',
-  purchases: [purchaseLine({ interest: '18000', capital: '100000', advanceCapital: '200000' })],
-  advance: '200000',
-  advanceDueDates: ['2026-12-15', '2027-01-15'],
+  purchases: [
+    purchaseLine({ interest: '18000', capital: '100000', advanceCapital: '100000', advanceDueDates: ['2026-12-15'], extra: '100000', lowered: { count: 10, amount: '90000' } }),
+  ],
   signature: 'firma-adelanto',
 });
 
@@ -537,11 +540,12 @@ describe('desglose antes de confirmar', () => {
     expect(screen.getByText(line('Nevera: $900.000 de capital y $18.000 de intereses. Nevera queda pagada.'))).toBeInTheDocument();
   });
 
-  it('el desglose no pregunta nada y dice el adelanto en una línea; la compra muestra solo lo que se debía', async () => {
+  it('el desglose no pregunta nada y dice, en la línea de la compra, lo del pago siguiente y cuánto bajan sus cuotas', async () => {
     setup([card()], shows(withAdvance));
     await review('336000');
-    expect(screen.getByText(line('Nevera: $100.000 de capital y $18.000 de intereses'))).toBeInTheDocument();
-    expect(screen.getByText('$200.000 quedan como adelanto de los pagos desde el 15 dic')).toBeInTheDocument();
+    expect(
+      screen.getByText(line('Nevera: $100.000 de capital y $18.000 de intereses. $100.000 al pago del 15 dic. $100.000 bajan tus cuotas siguientes: quedan 10 de $90.000.')),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('radiogroup')).toBeNull();
     expect(screen.queryByRole('radio')).toBeNull();
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Sí, registrar el pago', 'Corregir']);
@@ -555,12 +559,11 @@ describe('desglose antes de confirmar', () => {
       purchaseLine({ purchaseId: 'd', description: 'Solo interés', interest: '1200', paidOff: true }),
       purchaseLine({ purchaseId: 'e', description: 'Cargos', interest: '1200', commission: '3000' }),
       purchaseLine({ purchaseId: 'f', description: 'Solo capital', capital: '40000', paidOff: true }),
-      purchaseLine({ purchaseId: 'g', description: 'Adelantada', advanceCapital: '70000' }),
+      purchaseLine({ purchaseId: 'g', description: 'Adelantada', advanceCapital: '70000', advanceDueDates: ['2026-12-15'] }),
       purchaseLine({ purchaseId: 'h', description: 'Pagada y con cargos', capital: '1000000', interest: '20000', commission: '5000', paidOff: true }),
     ];
-    setup([card()], shows(preview({ fees: [], purchases, advance: '70000', advanceDueDates: ['2026-12-15'] })));
+    setup([card()], shows(preview({ fees: [], purchases })));
     await review('1422400');
-    // La que solo recibe adelanto y sigue debiendo no repite su parte: ya está en la línea del adelanto.
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'Todo: $125.000 de capital, $24.000 de intereses y $5.000 de comisión',
       'Sin interés: $125.000 de capital y $5.000 de comisión',
@@ -568,16 +571,17 @@ describe('desglose antes de confirmar', () => {
       'Solo interés: $1.200 de intereses. Solo interés queda pagada.',
       'Cargos: $1.200 de intereses y $3.000 de comisión',
       'Solo capital: $40.000 de capital. Solo capital queda pagada.',
+      'Adelantada: $70.000 al pago del 15 dic.',
       'Pagada y con cargos: $1.000.000 de capital, $20.000 de intereses y $5.000 de comisión. Pagada y con cargos queda pagada.',
     ]);
-    expect(screen.getByText('$70.000 quedan como adelanto del pago del 15 dic')).toBeInTheDocument();
+    expect(screen.queryByText(/adelanto/)).toBeNull();
   });
 
-  it('un pago que es solo adelanto muestra su línea y ninguna lista vacía', async () => {
-    setup([card()], shows(preview({ total: '70000', fees: [], purchases: [purchaseLine({ advanceCapital: '70000' })], advance: '70000', advanceDueDates: ['2026-12-15'] })));
+  it('un pago que solo baja cuotas lo dice en la línea de su compra; con una sola cuota, «queda 1»', async () => {
+    const only = purchaseLine({ extra: '70000', lowered: { count: 1, amount: '30000' } });
+    setup([card()], shows(preview({ total: '70000', fees: [], purchases: [only] })));
     await review('70000');
-    expect(screen.getByText('$70.000 quedan como adelanto del pago del 15 dic')).toBeInTheDocument();
-    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Nevera: $70.000 bajan tus cuotas siguientes: queda 1 de $30.000.']);
   });
 
   it('lo que se ve suma el pago: manejo + cada compra + adelanto', async () => {
@@ -585,17 +589,16 @@ describe('desglose antes de confirmar', () => {
       total: '504000',
       fees: [{ month: '2026-10', amount: '18000' }],
       purchases: [
-        purchaseLine({ capital: '100000', interest: '24000', commission: '5000', advanceCapital: '150000' }),
-        purchaseLine({ purchaseId: 'p2', description: 'Sofá', capital: '100000', commission: '7000', advanceCapital: '100000' }),
+        purchaseLine({ capital: '100000', interest: '24000', commission: '5000', advanceCapital: '100000', advanceDueDates: ['2026-12-15'], extra: '50000', lowered: { count: 9, amount: '94445' } }),
+        purchaseLine({ purchaseId: 'p2', description: 'Sofá', capital: '100000', commission: '7000', advanceCapital: '100000', advanceDueDates: ['2026-12-15'] }),
       ],
-      advance: '250000',
-      advanceDueDates: ['2026-12-15', '2027-01-15'],
     });
     setup([card()], shows(all));
     const heading = await review('504000');
-    const texts = [...screen.getAllByRole('listitem'), screen.getByText(/adelanto/)].map((el) => el.textContent!);
+    // «quedan 9 de $94.445» dice cómo quedan las cuotas: no es parte del pago.
+    const texts = screen.getAllByRole('listitem').map((el) => el.textContent!.replace(/: quedan? \d+ de \$[\d.]+/g, ''));
     const figures = texts.flatMap((t) => t.match(/\$[\d.]+/g)!.map((f) => Number(f.replace(/\D/g, ''))));
-    expect(figures).toEqual([18000, 100000, 24000, 5000, 100000, 7000, 250000]);
+    expect(figures).toEqual([18000, 100000, 24000, 5000, 100000, 50000, 100000, 7000, 100000]);
     expect(figures.reduce((a, b) => a + b, 0)).toBe(504000);
     expect(heading).toHaveTextContent('Así se reparte tu pago de $504.000');
   });
@@ -689,20 +692,21 @@ describe('desglose antes de confirmar', () => {
   });
 });
 
-describe('la línea del adelanto', () => {
-  const adv = (advance: string, ...advanceDueDates: string[]) => preview({ advance, advanceDueDates });
+describe('lo que va al pago siguiente, en la línea de la compra', () => {
+  const adv = (advanceCapital: string, ...advanceDueDates: string[]) => purchaseLine({ advanceCapital, advanceDueDates });
+  const text = (p: PurchaseLine, today: string) => purchaseSplit(p, today)?.text ?? null;
 
-  it('una fecha: del pago de ese día; varias: de los pagos desde la primera; sin adelanto no hay línea', () => {
-    expect(advanceLine(adv('250000', '2027-01-18'), '2026-12-01')).toBe('$250.000 quedan como adelanto del pago del 18 ene');
-    expect(advanceLine(adv('250000', '2027-01-18', '2027-02-18'), '2026-12-01')).toBe('$250.000 quedan como adelanto de los pagos desde el 18 ene');
-    expect(advanceLine(adv('0'), '2026-12-01')).toBeNull();
+  it('una fecha: al pago de ese día; varias: a los pagos desde la primera; sin nada no hay línea', () => {
+    expect(text(adv('250000', '2027-01-18'), '2026-12-01')).toBe('$250.000 al pago del 18 ene.');
+    expect(text(adv('250000', '2027-01-18', '2027-02-18'), '2026-12-01')).toBe('$250.000 a los pagos desde el 18 ene.');
+    expect(text(adv('0'), '2026-12-01')).toBeNull();
   });
 
   it('lleva el año solo si el día y el mes se prestan a confusión', () => {
-    expect(advanceLine(adv('1000', '2027-11-30'), '2026-12-01')).toBe('$1.000 quedan como adelanto del pago del 30 nov');
-    expect(advanceLine(adv('1000', '2027-12-01'), '2026-12-01')).toBe('$1.000 quedan como adelanto del pago del 1 dic 2027');
+    expect(text(adv('1000', '2027-11-30'), '2026-12-01')).toBe('$1.000 al pago del 30 nov.');
+    expect(text(adv('1000', '2027-12-01'), '2026-12-01')).toBe('$1.000 al pago del 1 dic 2027.');
     // Un pago registrado con fecha vieja puede adelantar una cuota que ya pasó.
-    expect(advanceLine(adv('1000', '2026-12-18'), '2027-01-05')).toBe('$1.000 quedan como adelanto del pago del 18 dic 2026');
+    expect(text(adv('1000', '2026-12-18'), '2027-01-05')).toBe('$1.000 al pago del 18 dic 2026.');
   });
 });
 

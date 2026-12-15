@@ -287,7 +287,7 @@ describe('comisión en lo debido y el pago total (tarjeta nu)', () => {
       ['INTEREST', 'p1', 1, '2026-02-15', 24_000n, true],
       ['CAPITAL', 'p1', 1, '2026-02-15', 100_000n, true],
     ]);
-    const allocations = allocatePayment(due, cop(26_000 + 5_000 + 24_000 + 1), { purchases: purchaseBalances(c, [p], [], d('2026-03-01')) });
+    const allocations = allocatePayment(due, cop(26_000 + 5_000 + 24_000 + 1), { purchases: purchaseBalances(c, [p], [], d('2026-03-01')), dueDay: c.dueDay });
     expect(allocations).toEqual([
       { kind: 'FEE', month: '2026-01', amount: cop(26_000) },
       { kind: 'COMMISSION', purchaseId: 'p1', amount: cop(5_000) },
@@ -315,14 +315,14 @@ describe('interés ya fijado de una cuota que aún no está en lo debido', () =>
     expect(cardDue(c, [av], [], on)).toEqual([]);
     const max = maxPayment(c, [av], [], on);
     expect(max.amount).toBe(1_000_000n + 5_000n + 20_000n);
-    const allocations = allocatePayment(cardDue(c, [av], [], on), max, { purchases: purchaseBalances(c, [av], [], on) });
+    const allocations = allocatePayment(cardDue(c, [av], [], on), max, { purchases: purchaseBalances(c, [av], [], on), dueDay: c.dueDay });
     const pays = [createCardPayment({ id: 'x', cardId: 'c1', seq: 1, paidOn: on, fromAccountId: 'a1', total: max, allocations, transactionIds: [] })];
     expect(maxPayment(c, [av], pays, on).amount).toBe(0n);
     for (const day of ['2026-11-20', '2026-12-18', '2027-01-20', '2027-07-01']) expect(cardDue(c, [av], pays, d(day))).toEqual([]);
   });
 
   it('con plata de más, el adelanto paga primero ese interés y luego el capital', () => {
-    const allocations = allocatePayment([], cop(5_000 + 20_000 + 10_000), { purchases: purchaseBalances(c, [av], [], on) });
+    const allocations = allocatePayment([], cop(5_000 + 20_000 + 10_000), { purchases: purchaseBalances(c, [av], [], on), dueDay: c.dueDay });
     expect(allocations).toEqual([{ kind: 'COMMISSION', purchaseId: 'av', amount: cop(5_000) }, inst(1, 20_000, 10_000, 'av')]);
   });
 });

@@ -49,7 +49,8 @@ async function setup() {
 async function payMinimum(cardId: string, accountId: string, paymentId: string, extra = 0n) {
   const shortcuts = await s.cards.paymentShortcuts(cardId, day());
   if (!shortcuts.ok) throw new Error(shortcuts.error);
-  const amount = BigInt(shortcuts.thisMonth) + extra;
+  const wanted = BigInt(shortcuts.thisMonth) + extra;
+  const amount = wanted < BigInt(shortcuts.max) ? wanted : BigInt(shortcuts.max);
   if (amount <= 0n) return { ok: true as const };
   return s.cards.payCard(cardId, { paymentId, amount: amount.toString(), paidOn: day(), fromAccountId: accountId });
 }
@@ -100,7 +101,10 @@ const SEQUENCES = 500;
 const STEPS = 7;
 
 describe('propiedades: cuadrar, volver a cuadrar, pagar, deshacer y quitar en cualquier orden', () => {
-  it(`en ${SEQUENCES} secuencias la tarjeta siempre carga y cuadrar o quitar nunca crea ni cambia movimientos`, async () => {
+  it(`en ${SEQUENCES} secuencias la tarjeta siempre carga, todo pago se guarda, cuadrar o quitar nunca crea ni cambia movimientos y deshacer un pago con plata de más devuelve las cifras de antes`, async () => {
+    let lowering = 0;
+    let undoneLowering = 0;
+    let loweringAdjusted = 0;
     for (let n = 1; n <= SEQUENCES; n++) {
       if (n > 1) {
         await close();
@@ -118,7 +122,22 @@ describe('propiedades: cuadrar, volver a cuadrar, pagar, deshacer y quitar en cu
           const purchase = pick([avance, mercado]);
           log.push(`${day()} ${op}${op === 'adjust' || op === 'remove' ? ` ${purchase === avance ? 'Avance' : 'Mercado'}` : ''}`);
           if (op === 'pay') {
-            await payMinimum(cardId, accountId, `p${step}`, random() < 0.4 ? BigInt(amount(200_000, 1_000)) : 0n);
+            // Plata de más hasta 600.000: alcanza para el pago siguiente y para bajar cuotas (EXTRA), también en compras cuadradas.
+            const before = { cards: await s.cards.list(), debt: await s.cards.debtSummary() };
+            expect(await payMinimum(cardId, accountId, `p${step}`, random() < 0.5 ? BigInt(amount(600_000, 1_000)) : 0n)).toEqual({ ok: true });
+            const last = (await db.getAll('cardPayments')).find((p) => p.id === `p${step}`);
+            if (last?.allocations.some((a) => a.kind === 'EXTRA')) {
+              lowering++;
+              expect(last.extraMode).toBe('LOWER');
+              const adjusted = new Set((await db.getAll('cardPurchases')).filter((p) => p.adjustment).map((p) => p.id));
+              if (last.allocations.some((a) => a.kind === 'EXTRA' && adjusted.has(a.purchaseId))) loweringAdjusted++;
+              // Deshacerlo a veces, enseguida: las cifras vuelven a ser exactamente las de antes.
+              if (random() < 0.3) {
+                expect(await s.cards.undoLastCardPayment(cardId, { paymentId: last.id })).toEqual({ ok: true });
+                expect({ cards: await s.cards.list(), debt: await s.cards.debtSummary() }).toEqual(before);
+                undoneLowering++;
+              }
+            }
           } else if (op === 'undo') {
             await s.cards.undoLastCardPayment(cardId);
           } else {
@@ -141,5 +160,8 @@ describe('propiedades: cuadrar, volver a cuadrar, pagar, deshacer y quitar en cu
         throw new Error(`Secuencia ${n} (${log.join(' → ')}): ${(e as Error).message}`);
       }
     }
+    expect(lowering).toBeGreaterThan(100);
+    expect(undoneLowering).toBeGreaterThan(20);
+    expect(loweringAdjusted).toBeGreaterThan(20);
   }, 900_000);
 });

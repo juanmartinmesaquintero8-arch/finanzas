@@ -367,14 +367,22 @@ export interface CardPaymentPreview {
   fees: { month: string; amount: string }[];
   /**
    * Por compra. `paidOff`: queda pagada por completo, y entonces `capital` es todo el que se le paga. Si sigue debiendo,
-   * `capital` es solo el que se debía y `advanceCapital` el que adelanta cuotas (cero si queda pagada).
-   * fees + Σ (commission + interest + capital) + advance = total.
+   * `capital` es solo el que se debía, `advanceCapital` el que va al pago siguiente (en las fechas `advanceDueDates`,
+   * en orden) y `extra` el que baja sus cuotas siguientes, que quedan en `lowered.count` de `lowered.amount` (la mayor;
+   * las demás llevan lo mismo o un peso menos). fees + Σ (commission + interest + capital + advanceCapital + extra) = total.
    */
-  purchases: { purchaseId: string; description: string; commission: string; interest: string; capital: string; advanceCapital: string; paidOff: boolean }[];
-  /** Lo que adelanta cuotas de compras que siguen debiendo (Σ de `advanceCapital`). */
-  advance: string;
-  /** Fechas de pago de esas cuotas, en orden y sin repetir. */
-  advanceDueDates: string[];
+  purchases: {
+    purchaseId: string;
+    description: string;
+    commission: string;
+    interest: string;
+    capital: string;
+    advanceCapital: string;
+    advanceDueDates: string[];
+    extra: string;
+    lowered: { count: number; amount: string } | null;
+    paidOff: boolean;
+  }[];
   /** Lo vencido que queda sin pagar después de este pago. */
   pending: string;
   /** Lo del periodo que este pago no cubre y su fecha; null si cubre todo lo del periodo. */

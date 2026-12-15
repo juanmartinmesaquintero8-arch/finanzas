@@ -106,7 +106,7 @@ describe('compras con comisión', () => {
     expect((await stored()).commission ?? '0').toBe('0');
   });
 
-  it('REVIEW 4: con 2 cuotas ya pagadas, la comisión no se debe ni crea movimientos', async () => {
+  it('con 2 cuotas ya pagadas al registrarla, la comisión no se debe ni crea movimientos', async () => {
     expect(await s.cards.addPurchase(advance({ paidInstallments: 2 }))).toEqual({ ok: true });
     expect(await s.cards.paymentShortcuts(cardId, '2026-11-03')).toMatchObject({ ok: true, max: '750000' });
     expect(await commissionCommitments()).toHaveLength(0);
@@ -380,7 +380,7 @@ describe('pagar la tarjeta con comisión', () => {
     expect(await shortcuts()).toEqual({ ok: true, thisMonth: '130000', max: '1005000' });
   });
 
-  it('paga 380.000 sin elegir nada: capital con adelanto 375.000 y comisión 5.000 en «Intereses y manejo»', async () => {
+  it('paga 380.000 sin elegir nada: capital 375.000 (lo del mes, el pago siguiente y lo que baja las cuotas) y comisión 5.000 en «Intereses y manejo»', async () => {
     await advanceOnDec1();
     expect(await s.cards.payCard(cardId, pay())).toEqual({ ok: true });
     expect(await rows()).toEqual([
@@ -389,17 +389,18 @@ describe('pagar la tarjeta con comisión', () => {
     ]);
     expect(await sumOfMovements()).toBe('380000');
     const [payment] = await db.getAll('cardPayments');
-    expect(payment).toMatchObject({ extraMode: null, transactionIds: ['pt-pg1-01', 'pt-pg1-02'] });
+    expect(payment).toMatchObject({ extraMode: 'LOWER', transactionIds: ['pt-pg1-01', 'pt-pg1-02'] });
   });
 
-  it('el desglose muestra el adelanto sin preguntar, y su firma incluye la comisión', async () => {
+  it('el desglose muestra el pago siguiente y lo que baja las cuotas sin preguntar, y su firma incluye la comisión', async () => {
     const id = await advanceOnDec1();
     const result = await s.cards.previewCardPayment(cardId, pay());
+    // 125.000 al 18 ene y 125.000 bajan las 6 que siguen: 625.000 en 6, la mayor de 104.167.
     expect(result.ok && result.preview).toMatchObject({
-      purchases: [{ purchaseId: id, commission: '5000', interest: '0', capital: '125000', advanceCapital: '250000', paidOff: false }],
-      advance: '250000',
-      advanceDueDates: ['2027-01-18', '2027-02-18'],
-      signature: `380000|2026-12-01|C:${id}:5000|I:${id}:1:0:125000|I:${id}:2:0:125000|I:${id}:3:0:125000`,
+      purchases: [
+        { purchaseId: id, commission: '5000', interest: '0', capital: '125000', advanceCapital: '125000', advanceDueDates: ['2027-01-18'], extra: '125000', lowered: { count: 6, amount: '104167' }, paidOff: false },
+      ],
+      signature: `380000|2026-12-01|C:${id}:5000|I:${id}:1:0:125000|I:${id}:2:0:125000|E:${id}:125000`,
     });
   });
 
@@ -471,82 +472,73 @@ describe('pagar la tarjeta con comisión', () => {
       commission: sum(preview.purchases.map((p) => p.commission)),
       interest: sum(preview.purchases.map((p) => p.interest)),
       capital: sum(preview.purchases.map((p) => p.capital)),
-      advance: BigInt(preview.advance),
+      advance: sum(preview.purchases.map((p) => p.advanceCapital)),
+      extra: sum(preview.purchases.map((p) => p.extra)),
     };
-    expect(parts).toEqual({ fees: 18_000n, commission: 12_000n, interest: 24_000n, capital: 200_000n, advance: 250_000n });
+    // El pago siguiente (18 ene) son las cuotas 2 de las dos; los 50.000 que sobran bajan las cuotas de una de ellas.
+    expect(parts).toEqual({ fees: 18_000n, commission: 12_000n, interest: 24_000n, capital: 200_000n, advance: 200_000n, extra: 50_000n });
     expect(Object.values(parts).reduce((a, b) => a + b, 0n)).toBe(BigInt(preview.total));
-    expect(sum(preview.purchases.map((p) => p.advanceCapital))).toBe(BigInt(preview.advance));
 
     expect(await s.cards.payCard(visaId, pay({ amount: '504000', expected: preview.signature }))).toEqual({ ok: true });
     for (const p of preview.purchases) {
       const recorded = (await movements()).filter((t) => t.description.includes(p.description)).map((t) => t.amount);
-      expect(sum(recorded), p.description).toBe(sum([p.commission, p.interest, p.capital, p.advanceCapital]));
+      expect(sum(recorded), p.description).toBe(sum([p.commission, p.interest, p.capital, p.advanceCapital, p.extra]));
     }
     expect(await sumOfMovements()).toBe(preview.total);
   });
 
   describe('una compra que queda pagada muestra todo su capital y no cuenta como adelanto', () => {
-    /** El desglose como se lee: manejo, una línea por compra y el adelanto. Comprueba que suma el pago y que es lo que se registra. */
+    /** El desglose como se lee: manejo y una línea por compra. Comprueba que suma el pago y que es lo que se registra. */
     async function breakdown(id: string, amount: string) {
       const result = await s.cards.previewCardPayment(id, pay({ amount }));
       if (!result.ok) throw new Error(result.error);
       const { preview } = result;
       const sum = (amounts: string[]) => amounts.reduce((total, a) => total + BigInt(a), 0n);
-      const lines = preview.purchases.map((p) => sum([p.commission, p.interest, p.capital]).toString());
-      expect(sum([...preview.fees.map((f) => f.amount), ...lines, preview.advance]).toString()).toBe(amount);
-      expect(sum(preview.purchases.map((p) => p.advanceCapital)).toString()).toBe(preview.advance);
+      const lines = preview.purchases.map((p) => sum([p.commission, p.interest, p.capital, p.advanceCapital, p.extra]).toString());
+      expect(sum([...preview.fees.map((f) => f.amount), ...lines]).toString()).toBe(amount);
 
       expect(await s.cards.payCard(id, pay({ amount, expected: preview.signature }))).toEqual({ ok: true });
       for (const p of preview.purchases) {
         const recorded = (await movements()).filter((t) => t.description.includes(p.description)).map((t) => t.amount);
-        expect(sum(recorded), p.description).toBe(sum([p.commission, p.interest, p.capital, p.advanceCapital]));
+        expect(sum(recorded), p.description).toBe(sum([p.commission, p.interest, p.capital, p.advanceCapital, p.extra]));
       }
       expect(await sumOfMovements()).toBe(amount);
-      return {
-        purchases: preview.purchases.map((p) => [p.description, p.capital, p.interest, p.commission, p.paidOff]),
-        advance: preview.advance,
-        advanceDueDates: preview.advanceDueDates,
-      };
+      return preview.purchases.map((p) => ({
+        line: [p.description, p.capital, p.interest, p.commission, p.paidOff],
+        next: [p.advanceCapital, p.advanceDueDates],
+        lowers: [p.extra, p.lowered],
+      }));
     }
+    const none = { next: ['0', []], lowers: ['0', null] };
 
     it('pago total: todas con su capital completo y ningún adelanto', async () => {
       const visaId = await cardWithFee({ nevera: '5000', sofa: '7000' });
-      expect(await breakdown(visaId, '1854000')).toEqual({
-        purchases: [
-          ['Nevera', '1200000', '24000', '5000', true],
-          ['Sofá', '600000', '0', '7000', true],
-        ],
-        advance: '0',
-        advanceDueDates: [],
-      });
+      expect(await breakdown(visaId, '1854000')).toEqual([
+        { line: ['Nevera', '1200000', '24000', '5000', true], ...none },
+        { line: ['Sofá', '600000', '0', '7000', true], ...none },
+      ]);
     });
 
-    it('una queda pagada y la otra sigue debiendo: el adelanto y sus fechas son solo de la que sigue debiendo', async () => {
+    it('dos compras de la misma fecha: lo que sobra baja las cuotas de la primera por id; la otra solo recibe su pago siguiente', async () => {
       const visaId = await cardWithFee({ nevera: '5000', sofa: '7000' });
-      // 254.000 de lo debido, cinco meses más de las dos (1.000.000) y la mitad de la cuota 7 de la Nevera, que el Sofá ya no tiene.
-      expect(await breakdown(visaId, '1304000')).toEqual({
-        purchases: [
-          ['Nevera', '100000', '24000', '5000', false],
-          ['Sofá', '600000', '0', '7000', true],
-        ],
-        advance: '550000',
-        advanceDueDates: ['2027-01-18', '2027-02-18', '2027-03-18', '2027-04-18', '2027-05-18', '2027-06-18'],
-      });
+      // 254.000 de lo debido y 200.000 al 18 ene (la cuota 2 de las dos). Los 850.000 que sobran van a la Nevera (misma
+      // fecha de compra que el Sofá, id menor): sus 10 cuotas que siguen bajan de 1.000.000 a 150.000, de 15.000.
+      expect(await breakdown(visaId, '1304000')).toEqual([
+        { line: ['Nevera', '100000', '24000', '5000', false], next: ['100000', ['2027-01-18']], lowers: ['850000', { count: 10, amount: '15000' }] },
+        { line: ['Sofá', '100000', '0', '7000', false], next: ['100000', ['2027-01-18']], lowers: ['0', null] },
+      ]);
     });
 
     it('la que sigue debiendo no toma las fechas de otra que vence antes y queda pagada', async () => {
-      // El 1 dic no se debe nada: el Libro (1 cuota, 18 ene) queda pagado y el Curso (desde el 18 feb) recibe 50.000.
+      // El 1 dic no se debe nada: el pago siguiente es el del 18 ene, solo del Libro (1 cuota), que queda pagado; los
+      // 50.000 que sobran bajan las 3 cuotas del Curso (desde el 18 feb): 250.000 en 3, la mayor de 83.334.
       expect(await s.cards.addPurchase(advance({ description: 'Libro', amount: '40000', installments: 1, firstDueDate: '2027-01-18', commission: undefined }))).toEqual({ ok: true });
       expect(await s.cards.addPurchase(advance({ description: 'Curso', amount: '300000', installments: 3, firstDueDate: '2027-02-18', commission: undefined }))).toEqual({ ok: true });
       now = DEC_1;
-      expect(await breakdown(cardId, '90000')).toEqual({
-        purchases: [
-          ['Libro', '40000', '0', '0', true],
-          ['Curso', '0', '0', '0', false],
-        ],
-        advance: '50000',
-        advanceDueDates: ['2027-02-18'],
-      });
+      expect(await breakdown(cardId, '90000')).toEqual([
+        { line: ['Libro', '40000', '0', '0', true], ...none },
+        { line: ['Curso', '0', '0', '0', false], next: ['0', []], lowers: ['50000', { count: 3, amount: '83334' }] },
+      ]);
     });
   });
 
@@ -557,7 +549,7 @@ describe('pagar la tarjeta con comisión', () => {
     expect((await movements()).map((t) => t.description)).toEqual([`${'A'.repeat(160 - ' (comisión)'.length)} (comisión)`]);
   });
 
-  it('REVIEW 2: deshacer quita el movimiento de la comisión y la comisión se vuelve a deber', async () => {
+  it('deshacer quita el movimiento de la comisión y la comisión se vuelve a deber', async () => {
     await advanceOnDec1();
     const before = { shortcuts: await shortcuts(), commitments: await commissionCommitments() };
     expect(before.commitments.map((c) => [c.date, c.amount.amount])).toEqual([['2026-12-18', '5000']]);

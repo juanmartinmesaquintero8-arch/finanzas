@@ -316,7 +316,7 @@ it('antes del corte: primero las comisiones no facturadas (la compra más antigu
   expect(flat(allocate(nu(), [avance(), tv], [], d('2026-11-10'), 10_000))).toEqual([
     ['COMMISSION', 'av', null, 5_000n], ['COMMISSION', 'tv', null, 2_000n], ['INSTALLMENT', 'av', 1, 0n, 3_000n]]);
 });
-it('REVIEW 1: la plata de más pasa del mes siguiente al otro, sin cambiar fechas ni número de cuotas', () => {
+it('la plata de más pasa del mes siguiente al otro, sin cambiar fechas ni número de cuotas', () => {
   const tv = avance({ id: 'tv', description: 'Televisor', amount: cop(900_000), installments: 3, purchaseDate: d('2026-11-05'), commission: undefined });
   const allocations = allocate(nu(), [avance(), tv], [], d('2026-12-01'), 1_030_000);
   expect(flat(allocations)).toEqual([
@@ -336,7 +336,7 @@ it('el adelanto baja el interés del corte siguiente (2 % MV: 17.500 → 12.500)
   expect(computeSchedule(av, al(150_000), 28, d('2027-01-05'))[1]!.interestDue.amount).toBe(17_500n);
   expect(computeSchedule(av, al(400_000), 28, d('2027-01-05'))[1]!.interestDue.amount).toBe(12_500n);
 });
-it('REVIEW 3: pagos viejos EXTRA SHORTEN/LOWER se leen igual y un pago nuevo encima solo adelanta', () => {
+it('pagos viejos con EXTRA (terminar antes o bajar la cuota) se leen igual y un pago nuevo encima solo adelanta', () => {
   const old = (mode: ExtraMode) => createCardPayment({ id: 'old', cardId: 'c1', seq: 1, paidOn: d('2026-02-15'), fromAccountId: 'a1', total: cop(424_000), extraMode: mode,
     allocations: [inst(1, 24_000, 100_000), { kind: 'EXTRA', purchaseId: 'p1', capital: cop(300_000) }], transactionIds: [] });
   expect(computeSchedule(p1, [old('SHORTEN')]).map((r) => r.capitalDue.amount)).toEqual([100_000n, ...Array(8).fill(100_000n)]);
@@ -421,7 +421,7 @@ it('Nu 1 dic: fecha límite 18 dic, periodo 29 oct – 28 nov, 125.000 + 20.000 
     .toEqual([125_000n, 20_000n, 0n, 5_000n, 0n, 150_000n, 1_025_000n]);
 });
 it('tras 400.000 el 1 dic, el 5 ene: cuotas 125.000, intereses 12.500, adelanto −125.000, mínimo 12.500', () => { /* … */ });
-it('REVIEW 1: el 1 feb con dos compras: cuotas 425.000, adelanto 175.000, mínimo 250.000 = Σ cardDue', () => { /* mismo pago de 1.030.000 de 1.4 */ });
+it('el 1 feb con dos compras: cuotas 425.000, adelanto 175.000, mínimo 250.000 = Σ cardDue', () => { /* mismo pago de 1.030.000 de 1.4 */ });
 it('sin corte: period null', () => expect(cardStatement(nu({ cutDay: undefined }), [avance()], [], d('2026-11-20')).period).toBeNull());
 it('propiedad: minimumPayment siempre es Σ cardDue', () => { /* bucle con el generador fijo de 1.4, comparar en cada paso */ });
 ```
@@ -490,7 +490,7 @@ it('agrega un avance con comisión 5.000; Saldo Real lo resta el 18 dic', async 
   expect(proj.commitments.find((c) => c.description === 'Avance a cuenta (comisión)')).toMatchObject({ date: '2026-12-18', amount: { amount: '5000' } });
 });
 it('comisión mayor que el monto: error en palabras simples', async () => { /* ok false, 'La comisión no puede ser mayor que el monto de la compra' */ });
-it('REVIEW 4: con 2 cuotas ya pagadas, la comisión no se debe ni crea movimientos', async () => { /* addPurchase paidInstallments 2; shortcuts max 750000; ningún compromiso '(comisión)'; 0 movimientos */ });
+it('con 2 cuotas ya pagadas al registrarla, la comisión no se debe ni crea movimientos', async () => { /* addPurchase paidInstallments 2; shortcuts max 750000; ningún compromiso '(comisión)'; 0 movimientos */ });
 it('editar sin pagos conserva la comisión si no se envía; con pagos, cambiarla se rechaza', async () => { /* … */ });
 it('pagar cuota y liquidar del sistema anterior se rechazan si la compra debe comisión', async () => { /* … */ });
 ```
@@ -546,7 +546,7 @@ it('paga 380.000 sin elegir nada: capital+adelanto 375.000 y comisión 5.000 en 
   expect((await db.getAll('cardPayments'))[0]!.extraMode).toBeNull();
 });
 it('el desglose muestra el adelanto sin pregunta', async () => { /* extraCapital '250000', needsMode false, outcomes [] */ });
-it('REVIEW 2: adelanto y luego deshacer: vuelve 130.000 / 1.005.000 y no quedan movimientos', async () => { /* undoLastCardPayment → shortcuts iguales, transactions vacías */ });
+it('adelanto y luego deshacer: vuelve 130.000 / 1.005.000 y no quedan movimientos', async () => { /* undoLastCardPayment → shortcuts iguales, transactions vacías */ });
 it('el 5 ene, con 2 y 3 adelantadas, lo de este mes es 0 y el máximo 625.000', async () => { /* … */ });
 ```
 

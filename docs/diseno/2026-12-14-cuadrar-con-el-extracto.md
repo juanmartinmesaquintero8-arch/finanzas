@@ -112,13 +112,36 @@ La comisión de la compra no se toca, porque ya tiene su propio campo.
   1. lo debido, como hoy (lo vencido y lo del periodo);
   2. la comisión aún no facturada, como hoy;
   3. **el próximo pago**: las cuotas de la siguiente fecha de pago (interés ya fijado y capital), como hoy, pero
-     solo esa fecha;
+     solo esa fecha. Es la primera fecha que queda por adelantar en la tarjeta; entran también las compras cuyo día
+     de pago cae antes del de la tarjeta en esa misma fecha de pago;
   4. **lo que sobra** baja el saldo de las cuotas siguientes y se reparte por igual (`EXTRA` con `LOWER`, que ya
-     existe), compra por compra según §3.
+     existe), compra por compra según §3: la más antigua primero (luego su id), cada una hasta su saldo. Si un pago
+     anterior dejó una cuota posterior pagada a medias, primero se termina esa cuota. Si lo que sobra alcanza para
+     toda la compra, la compra queda pagada cuota por cuota (sin `EXTRA`).
 - Los pagos ya guardados no cambian: cada pago guarda su reparto.
 - El desglose antes de confirmar dice, por compra: «$100.000 al pago del 18 ene» y «$40.000 bajan tus cuotas
   siguientes: quedan 3 de $86.667».
-- La versión publicada hoy ya sabe leer `EXTRA` con `LOWER`, así que volver atrás no rompe nada.
+- La versión publicada hoy sabe leer `EXTRA` con `LOWER`, pero solo si todo lo anterior a las cuotas que baja está
+  pagado por completo, interés incluido. Con la regla nueva, la cuota del pago siguiente queda con su capital pagado
+  y su interés aún sin fijar (su corte no ha llegado). En una compra **sin intereses** la versión anterior lo lee
+  igual; en una compra **con intereses** no: **la tarjeta deja de cargar**. Comprobado con el código publicado: el
+  ejemplo de §3 al 2 % mensual falla con «Antes de abonar de más hay que pagar lo facturado.»; al 0 % da
+  100.000, 86.667, 86.667 y 86.666.
+- **Versión puente**: antes del reparto nuevo se publica una versión que solo trae el cambio de lectura (abonar de más
+  ya no exige pagado el interés de una cuota cuyo corte aún no llega; rama `fix/puente-abonos`, commit 40d5b34). No
+  cambia ninguna cifra de lo que hoy carga: solo convierte ese error en un resultado. Con ella publicada y cargada en
+  el teléfono antes del reparto nuevo, volver atrás hasta la versión puente es seguro: lee los pagos nuevos y las
+  copias hechas con el reparto nuevo, sin deshacer nada.
+- Solo para volver más atrás que la versión puente (a una versión sin ese cambio de lectura) hay que hacer una de
+  estas dos cosas:
+  1. deshacer los pagos con plata de más hechos con esta versión (los que dicen «bajan tus cuotas siguientes»).
+     «Deshacer último pago de la tarjeta» solo quita el último pago, así que hay que deshacer, uno por uno desde el
+     más reciente, ese pago **y todos los que vinieron después** (también los que no llevan plata de más), y
+     registrarlos de nuevo después de volver;
+  2. o recuperar la copia de seguridad hecha antes de publicar esta versión (se pierde lo registrado desde entonces).
+- Una copia de seguridad hecha con esta versión después de un pago con plata de más en una compra con intereses
+  **tampoco se puede recuperar en una versión anterior a la puente**: la tarjeta no carga. Para volver ahí sirve solo una copia
+  hecha antes de ese pago, o una hecha después de deshacerlo como dice el punto 1.
 
 ## 6. Criterios de aceptación
 

@@ -82,16 +82,25 @@ function sortedBySeq(payments: readonly CardPayment[]): CardPayment[] {
 
 /**
  * Recalcula el capital de las cuotas que siguen a la última tocada, con `extra` de menos.
- * Antes, todo lo anterior a esas cuotas y todo lo vencido al día del pago debe estar pagado por completo.
+ * Antes, todo lo anterior a esas cuotas y todo lo vencido al día del pago debe estar pagado por completo. La única
+ * excepción es el interés de una cuota cuyo corte aún no llega el día del pago (`cuts[k] ≥ paidOn`): todavía no está
+ * fijado y se fija después con el capital que quede; su capital sí tiene que estar pagado.
  */
-function applyExtra(rows: Row[], extra: bigint, mode: ExtraMode | undefined, dueDates: readonly Date[], paidOn: number): void {
+function applyExtra(
+  rows: Row[],
+  extra: bigint,
+  mode: ExtraMode | undefined,
+  dates: { dueDates: readonly Date[]; cuts: readonly Date[] },
+  paidOn: number,
+): void {
   let start = 0;
   rows.forEach((row, idx) => {
     if (row.touched) start = idx + 1;
   });
   rows.forEach((row, idx) => {
-    if (!row.exists || (idx >= start && dueDates[idx].getTime() >= paidOn)) return;
-    const settled = row.capitalPaid === row.capitalDue && row.interestPaid === row.interestDue;
+    if (!row.exists || (idx >= start && dates.dueDates[idx].getTime() >= paidOn)) return;
+    const interestOpen = !row.fixed && dates.cuts[idx].getTime() >= paidOn;
+    const settled = row.capitalPaid === row.capitalDue && (row.interestPaid === row.interestDue || interestOpen);
     assertDomain(settled, 'Antes de abonar de más hay que pagar lo facturado.');
   });
   const future = rows.map((row, idx) => ({ row, idx })).filter(({ row, idx }) => idx >= start && row.exists);
@@ -154,6 +163,7 @@ export function computeSchedule(
   });
 
   const cuts = cutDates(purchase, plan, purchase.isClosed ? undefined : cutDay);
+  const dueDates = plan.map((i) => i.dueDate);
   const debt = plan.reduce((a, i) => a + i.capital.amount, 0n);
   let capitalPaid = plan.slice(0, inherited).reduce((a, i) => a + i.capital.amount, 0n);
   let frozen = inherited;
@@ -209,7 +219,7 @@ export function computeSchedule(
       capitalPaid += a.capital.amount;
     }
     if (extra > 0n) {
-      applyExtra(rows, extra, payment.extraMode, plan.map((i) => i.dueDate), paidOn);
+      applyExtra(rows, extra, payment.extraMode, { dueDates, cuts }, paidOn);
       capitalPaid += extra;
     }
   }
