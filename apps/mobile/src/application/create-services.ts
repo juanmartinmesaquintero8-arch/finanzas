@@ -17,11 +17,14 @@ import { SummaryService } from './summary-service';
 import type { ServiceContext } from './support';
 import { TransactionService } from './transaction-service';
 import { todayISO } from '@finanzas/ui';
+import { CUT_CHANGE_WITH_PAYMENTS } from './cut-change-switch';
 
 export interface CreateServicesOptions {
   db: FinanzasDb;
   now?: () => Date;
   newId?: () => string;
+  /** Solo para pruebas: si se puede cambiar el corte de una tarjeta con pagos. Por defecto, el interruptor. */
+  cutChangeWithPayments?: boolean;
 }
 
 export interface AppServices {
@@ -40,7 +43,7 @@ export interface AppServices {
 }
 
 /** Raíz de composición: conecta los adaptadores IndexedDB con los casos de uso. */
-export function createServices({ db, now = () => new Date(), newId = () => crypto.randomUUID() }: CreateServicesOptions): AppServices {
+export function createServices({ db, now = () => new Date(), newId = () => crypto.randomUUID(), cutChangeWithPayments = CUT_CHANGE_WITH_PAYMENTS }: CreateServicesOptions): AppServices {
   const bus = new ChangeBus();
   const ctx: ServiceContext = {
     accounts: new IdbAccountRepository(db),
@@ -60,7 +63,7 @@ export function createServices({ db, now = () => new Date(), newId = () => crypt
     transactions: new TransactionService(ctx),
     scheduled: new ScheduledService(ctx),
     scheduledIncomes: new ScheduledIncomeService(ctx),
-    cards: new CardService(ctx),
+    cards: new CardService(ctx, { cutChangeWithPayments }),
     summary: new SummaryService(ctx),
     spending: new SpendingService(ctx),
     backup: new BackupService(ctx),

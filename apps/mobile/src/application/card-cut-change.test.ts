@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openFinanzasDb, type FinanzasDb } from '@/data/database';
 import { toCreditCard, toStoredCreditCard } from '@/data/mappers';
 import { createServices, type AppServices } from './create-services';
+import { CUT_CHANGE_WITH_PAYMENTS } from './cut-change-switch';
 
 let dbName = '';
 let db: FinanzasDb;
@@ -22,7 +23,7 @@ beforeEach(async () => {
   dbName = `cut-change-${Math.random()}`;
   db = await openFinanzasDb(dbName);
   seq = 0;
-  s = createServices({ db, now: () => now, newId: () => `id-${++seq}` });
+  s = createServices({ db, now: () => now, newId: () => `id-${++seq}`, cutChangeWithPayments: true });
   await s.accounts.create({ name: 'Banco', type: 'BANK', initialBalance: '20000000' });
   accountId = (await s.accounts.list())[0]!.id;
 });
@@ -205,5 +206,42 @@ describe('tarjeta guardada con historial del corte', () => {
     const row = toStoredCreditCard(CreditCard.create(props));
     expect('cutHistory' in row).toBe(false);
     expect(toCreditCard(row).cutHistory).toEqual([]);
+  });
+});
+
+describe('con el cambio de corte con pagos apagado (versión que sale primero)', () => {
+  const off = () => createServices({ db, now: () => now, newId: () => `id-${++seq}`, cutChangeWithPayments: false });
+
+  it('cambiar o quitar el corte de una tarjeta con pagos se niega como siempre, y no hay nada que confirmar', async () => {
+    await cardWithPayments();
+    s = off();
+    expect(await s.cards.cutChangePreview(cardId, cardInput({ cutDay: 28 }))).toEqual({ ok: true, preview: null });
+    expect(await s.cards.updateCard(cardId, cardInput({ cutDay: 28 }))).toEqual({ ok: false, error: CUT_LOCKED });
+    expect(await s.cards.updateCard(cardId, cardInput({ cutDay: undefined }))).toEqual({ ok: false, error: CUT_LOCKED });
+    expect((await db.getAll('creditCards'))[0]!.cutDay).toBe(1);
+  });
+
+  it('una tarjeta que ya trae historial (de la versión con el cambio) se lee, se conserva al editarla y va en la copia', async () => {
+    await cardWithPayments();
+    expect(await s.cards.updateCard(cardId, cardInput({ cutDay: 28 }))).toEqual({ ok: true });
+    const debt = await s.cards.debtSummary();
+    s = off();
+    expect(await s.cards.debtSummary()).toEqual(debt);
+    expect((await card()).statement?.period).toEqual({ from: '2026-12-02', to: '2026-12-28', closed: false });
+    expect(await s.cards.updateCard(cardId, cardInput({ cutDay: 28, name: 'Visa Hogar' }))).toEqual({ ok: true });
+    expect((await db.getAll('creditCards'))[0]!.cutHistory).toEqual([{ until: '2026-12-15', cutDay: 1 }]);
+    expect(await s.cards.updateCard(cardId, cardInput({ cutDay: 1, name: 'Visa Hogar' }))).toEqual({ ok: false, error: CUT_LOCKED });
+    const { text, problem } = await s.backup.create();
+    expect(problem).toBeNull();
+    const backup = JSON.parse(text);
+    expect(backup.version).toBe(8);
+    expect(backup.creditCards[0].cutHistory).toEqual([{ until: '2026-12-15', cutDay: 1 }]);
+  });
+
+  it('sin opción, la app usa el interruptor', async () => {
+    await cardWithPayments();
+    s = createServices({ db, now: () => now, newId: () => `id-${++seq}` });
+    const result = await s.cards.updateCard(cardId, cardInput({ cutDay: 28 }));
+    expect(result).toEqual(CUT_CHANGE_WITH_PAYMENTS ? { ok: true } : { ok: false, error: CUT_LOCKED });
   });
 });

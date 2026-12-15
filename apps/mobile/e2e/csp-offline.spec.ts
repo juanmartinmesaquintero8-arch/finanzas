@@ -1,4 +1,5 @@
 import { expect, test, type ConsoleMessage, type Page } from '@playwright/test';
+import { CUT_CHANGE_WITH_PAYMENTS } from '../src/application/cut-change-switch';
 
 /** Lo que el navegador reporta como bloqueado por la política de seguridad (CSP). */
 interface Violation {
@@ -515,6 +516,13 @@ test('cambiar el corte de una tarjeta con pagos: confirma el periodo nuevo y lo 
   await advanceCard(page).getByRole('button', { name: `Editar tarjeta ${NU}` }).click();
   await page.getByLabel('Día de corte').fill('5');
   await page.getByRole('button', { name: 'Guardar cambios' }).click();
+  if (!CUT_CHANGE_WITH_PAYMENTS) {
+    // Versión con el interruptor apagado: se niega como siempre y nada cambia.
+    await expect(page.getByText('Esta tarjeta ya tiene pagos con el pago único. Para cambiar el día de corte, primero deshazlos con «Deshacer último pago de la tarjeta».')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Confirmar el nuevo día de corte' })).toHaveCount(0);
+    await expectNoViolations(page, consoleErrors);
+    return;
+  }
   const confirm = page.getByRole('region', { name: 'Confirmar el nuevo día de corte' });
   await expect(confirm.getByText('Los extractos que ya cortaron no cambian. Desde hoy la tarjeta corta el día 5.', { exact: true })).toBeVisible();
   await expect(confirm.getByText(/^Próximo extracto:/)).toHaveText('Próximo extracto: 29 nov 2026 – 5 ene 2027 (antes 29 nov – 28 dic). Se paga el 18 ene 2027.');

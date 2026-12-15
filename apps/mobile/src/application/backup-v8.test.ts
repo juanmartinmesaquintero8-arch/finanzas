@@ -17,7 +17,7 @@ beforeEach(async () => {
   dbName = `bk8-${Math.random()}`;
   db = await openFinanzasDb(dbName);
   seq = 0;
-  s = createServices({ db, now: () => now, newId: () => `id-${++seq}` });
+  s = createServices({ db, now: () => now, newId: () => `id-${++seq}`, cutChangeWithPayments: true });
 });
 afterEach(async () => {
   db.close();
@@ -126,7 +126,7 @@ describe('ida y vuelta con los servicios reales', () => {
     const otherName = `bk8-otro-${Math.random()}`;
     const otherDb = await openFinanzasDb(otherName);
     try {
-      const other = createServices({ db: otherDb, now: () => now, newId: () => `o-${++seq}` });
+      const other = createServices({ db: otherDb, now: () => now, newId: () => `o-${++seq}`, cutChangeWithPayments: false });
       const parsed = parseBackup(text);
       if (!parsed.ok) throw new Error(parsed.error);
       expect(await other.backup.restore(parsed.snapshot)).toEqual({ ok: true });

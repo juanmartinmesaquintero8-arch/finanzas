@@ -77,6 +77,7 @@ import {
 } from '@finanzas/ui';
 import { LegacyLockedError } from '@/data/idb-ledger-store';
 import { latestFeeMonths } from './card-payment-id';
+import { CUT_CHANGE_WITH_PAYMENTS } from './cut-change-switch';
 import { paymentLines } from './card-payment-lines';
 import { INT64_MAX, MAX_CARD_ID, adjustmentFits, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_TEXT } from './limits';
 import { AppError, CURRENCY, assertTextLength, isExpected, isoDay, notFound, parseDay, parseMoney, toMessage, writeAction, type ServiceContext } from './support';
@@ -444,7 +445,11 @@ function feeHorizon(today: string): Date {
 }
 
 export class CardService {
-  constructor(private readonly ctx: ServiceContext) {}
+  constructor(
+    private readonly ctx: ServiceContext,
+    /** Si se puede cambiar el corte de una tarjeta con pagos (ver `cut-change-switch.ts`). */
+    private readonly options: { cutChangeWithPayments: boolean } = { cutChangeWithPayments: CUT_CHANGE_WITH_PAYMENTS },
+  ) {}
 
   async list(): Promise<CardView[]> {
     const [cards, purchases, feeIds, payments] = await Promise.all([
@@ -550,7 +555,7 @@ export class CardService {
     try {
       const existing = await this.requireCard(cardId);
       const edited = this.buildCard(cardId, input, existing.feeStartMonth, existing.feesSettledThrough);
-      if (edited.cutDay === existing.cutDay || (await this.ctx.cardPayments.countByCard(cardId)) === 0) return { ok: true, preview: null };
+      if (!this.options.cutChangeWithPayments || edited.cutDay === existing.cutDay || (await this.ctx.cardPayments.countByCard(cardId)) === 0) return { ok: true, preview: null };
       const after = await this.withCutHistory(existing, edited);
       const before = CreditCard.create({ ...after.toProps(), cutDay: existing.cutDay, cutHistory: existing.cutHistory });
       const [purchases, payments] = await Promise.all([this.ctx.purchases.findByCard(cardId), this.ctx.cardPayments.findByCard(cardId)]);
@@ -583,6 +588,8 @@ export class CardService {
     const payments = await this.ctx.cardPayments.findByCard(existing.id);
     // Sin pagos no hay nada que proteger: el corte nuevo rige para todo, también lo de antes.
     if (payments.length === 0) return CreditCard.create({ ...edited.toProps(), cutHistory: [] });
+    // Apagado: como antes, el corte de una tarjeta con pagos no se cambia (pero su historial se conserva).
+    if (!this.options.cutChangeWithPayments) throw new AppError(CUT_LOCKED);
     if (edited.cutDay === undefined) throw new AppError(CUT_REMOVAL_LOCKED);
     if (existing.cutDay === undefined) throw new AppError(CUT_LOCKED);
     const today = this.today();
@@ -618,8 +625,10 @@ export class CardService {
   }
 
   /**
-   * Qué cuotas de manejo se pierden, cambian, se mueven o aparecen hasta el horizonte. `sameMonths`: el cambio de corte
-   * con pagos (`withCutHistory`) no crea ni quita meses de manejo; si uno cruza el horizonte solo cambió de fecha.
+   * Qué cuotas de manejo se pierden, cambian, se mueven o aparecen hasta el horizonte. `sameMonths`: en el cambio de
+   * corte con pagos (`withCutHistory`) un mes que cruza el horizonte solo cambió de fecha, así que se compara hasta el
+   * último mes que alcanzan las dos listas. Con manejo fijo eso es exacto; con manejo por movimiento, un mes que quede
+   * sin compras justo en el borde podría no avisarse.
    */
   private compareFees(before: CreditCard, beforePurchases: readonly CardPurchase[], after: CreditCard, afterPurchases: readonly CardPurchase[], sameMonths = false): FeeImpact {
     const horizon = feeHorizon(todayISO(this.ctx.now()));
