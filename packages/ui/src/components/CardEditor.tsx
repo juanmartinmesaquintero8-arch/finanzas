@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ActionResult } from '../lib/action-result';
 import type { CardsApi } from '../lib/cards';
 import type { CutChangeApi, CutChangePreview } from '../lib/cut-change';
@@ -34,6 +34,27 @@ export function CardEditor({ card, accounts, today, api, onDone, onCancel }: Pro
   const previews = useRef(new Map<string, CutChangePreview>());
   const [pending, setPending] = useState<Pending | null>(null);
   const [saving, setSaving] = useState(false);
+  const form = useRef<HTMLDivElement>(null);
+  const [returnFocus, setReturnFocus] = useState(false);
+  // Al volver de la confirmación, el foco regresa al botón con que se pidió guardar.
+  // Ese botón sigue deshabilitado hasta que el formulario recibe la respuesta: se espera a que se habilite.
+  useEffect(() => {
+    if (!returnFocus || pending) return;
+    const button = form.current?.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!button) return;
+    const focus = (): boolean => {
+      if (button.disabled) return false;
+      button.focus();
+      setReturnFocus(false);
+      return true;
+    };
+    if (focus()) return;
+    const observer = new MutationObserver(() => {
+      if (focus()) observer.disconnect();
+    });
+    observer.observe(button, { attributes: true, attributeFilter: ['disabled'] });
+    return () => observer.disconnect();
+  }, [returnFocus, pending]);
   const keyOf = (input: CardInput) => JSON.stringify(input);
   const cutChanges = (input: CardInput) => !!api.cutChangePreview && card.cutDay !== null && input.cutDay !== undefined && input.cutDay !== card.cutDay;
 
@@ -65,13 +86,14 @@ export function CardEditor({ card, accounts, today, api, onDone, onCancel }: Pro
   function back(p: Pending) {
     previews.current.clear();
     setPending(null);
+    setReturnFocus(true);
     p.resolve({ ok: false, error: NOT_SAVED });
   }
 
   return (
     <>
       {pending && <CutChangeConfirm preview={pending.preview} cutDay={pending.input.cutDay!} today={today} pending={saving} onConfirm={() => void confirm(pending)} onBack={() => back(pending)} />}
-      <div hidden={pending !== null}>
+      <div ref={form} hidden={pending !== null}>
         <CardForm card={card} accounts={accounts} checkRate={(t, b) => api.checkRate(t, b)} checkImpact={checkImpact} onSubmit={submit} onDone={onDone} onCancel={onCancel} />
       </div>
     </>

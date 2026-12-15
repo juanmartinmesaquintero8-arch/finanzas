@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import { feeImpactText } from '../lib/cards';
 import { minimumChangeText, movedFeeText, periodText, type CutChangePreview } from '../lib/cut-change';
 import { formatDueDate, formatMoneyCompact } from '../lib/format';
@@ -23,9 +24,12 @@ export function CutChangeConfirm({ preview, cutDay, today, pending, onConfirm, o
   const { before, after, movedFees } = preview;
   const feeWarning = feeImpactText(preview.feeImpact);
   const hidden = movedFees.length - SHOWN_FEES;
+  // El formulario se oculta: el foco pasa al título para que el lector de pantalla diga qué se va a confirmar.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
   return (
     <section className={`${ui.card} ${ui.stack}`} aria-label="Confirmar el nuevo día de corte">
-      <h2 className={styles.title}>Cortar el día {cutDay}</h2>
+      <h2 ref={heading} tabIndex={-1} className={styles.title}>Cortar el día {cutDay}</h2>
       <p className={styles.lead}>Los extractos que ya cortaron no cambian. Desde hoy la tarjeta corta el día {cutDay}.</p>
       <ul className={styles.facts}>
         <li>

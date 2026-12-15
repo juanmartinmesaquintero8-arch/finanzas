@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { CardsApi } from '../lib/cards';
@@ -117,6 +117,13 @@ describe('CardsScreen: cambiar el corte de una tarjeta con pagos', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Volver' }));
     expect(screen.getByLabelText('Día de corte')).toHaveValue('28');
     expect(a.updateCard).not.toHaveBeenCalled();
+  });
+
+  it('el foco va al título de la confirmación y, al volver, regresa a «Guardar cambios»', async () => {
+    await changeCut(api());
+    expect(await screen.findByRole('heading', { name: 'Cortar el día 28' })).toHaveFocus();
+    await userEvent.click(screen.getByRole('button', { name: 'Volver' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Guardar cambios' })).toHaveFocus());
   });
 
   it('si no se puede, el formulario muestra por qué y no guarda', async () => {
