@@ -92,6 +92,14 @@ describe('writeAdjustment', () => {
     expect(await store.writeAdjustment(nevera(), nevera().adjust(statement({ afterSeq: 1 })), 1)).toBe(false);
     expect((await db.get('cardPurchases', 'p1'))!.adjustment?.interest).toBe('1');
   });
+
+  it('no escribe si entretanto solo cambió el día de pago guardado en el ajuste', async () => {
+    const store = new IdbLedgerStore(db);
+    const read = nevera().adjust(statement());
+    await db.put('cardPurchases', toStoredCardPurchase(nevera().adjust(statement({ dueDayAnchor: 31 }))));
+    expect(await store.writeAdjustment(read, nevera(), 0)).toBe(false);
+    expect((await db.get('cardPurchases', 'p1'))!.adjustment?.dueDayAnchor).toBe(31);
+  });
 });
 
 describe('las demás escrituras respetan el ajuste', () => {

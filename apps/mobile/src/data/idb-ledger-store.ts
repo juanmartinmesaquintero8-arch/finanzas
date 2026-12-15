@@ -95,7 +95,7 @@ async function atomically(
 const storedCommission = (row: StoredCardPurchase): bigint => (row.commission ? BigInt(row.commission) : 0n);
 
 /** Ajuste guardado como texto comparable; '' sin ajuste. */
-const adjustmentKey = (a: StoredCardPurchase['adjustment']): string => (a ? JSON.stringify([a.madeOn, a.afterSeq, a.dueDate, a.capital, a.interest, a.balance, a.remaining, a.nextDueDate]) : '');
+const adjustmentKey = (a: StoredCardPurchase['adjustment']): string => (a ? JSON.stringify([a.madeOn, a.afterSeq, a.dueDate, a.capital, a.interest, a.balance, a.remaining, a.nextDueDate, a.dueDayAnchor ?? null]) : '');
 
 /** ¿La fila guardada sigue como la compra con que se calculó (mismas cuotas pagadas, comisión, cierre y ajuste)? */
 function sameRow(p: CardPurchase, row: StoredCardPurchase | undefined): boolean {
