@@ -93,6 +93,25 @@ describe('cuadrar una compra con el extracto', () => {
     expect((await card()).purchases[0]).toMatchObject({ paidCount: 0, installmentCount: 3, next: { number: 1, dueDate: '2026-09-18', capital: '110000' } });
   });
 
+  it('la tarjeta y la proyección (Inicio) numeran igual las cuotas de una compra cuadrada', async () => {
+    const { purchaseId } = await setup();
+    at('2026-08-02');
+    const labels = async () => {
+      const { next, installmentCount } = (await card()).purchases[0]!;
+      const commitments = (await s.summary.projection('2027-12-31')).commitments.filter((c) => c.scheduledExpenseId === purchaseId);
+      return { view: `cuota ${next!.number}/${installmentCount}`, projection: commitments.find((c) => c.date === next!.dueDate)?.description, all: commitments.map((c) => c.description) };
+    };
+    await s.cards.adjustPurchase(purchaseId, { capital: '0', interest: '9000', balance: '330000', remaining: 3, nextDueDate: '2026-09-18' });
+    expect(await labels()).toEqual({
+      view: 'cuota 1/3',
+      projection: 'Avance (cuota 1/3)',
+      all: ['Avance (intereses del extracto)', 'Avance (cuota 1/3)', 'Avance (cuota 2/3)', 'Avance (cuota 3/3)'],
+    });
+    // Un saldo tan chico que deja cuotas sin capital: igual se cuentan todas, en la tarjeta y en Inicio.
+    await s.cards.adjustPurchase(purchaseId, { capital: '50000', interest: '0', balance: '2', remaining: 3, nextDueDate: '2026-09-18' });
+    expect((await card()).purchases[0]).toMatchObject({ installmentCount: 4 });
+  });
+
   it('el antes y el después muestran lo que la compra suma al mínimo y a la deuda, sin escribir nada', async () => {
     const { cardId, purchaseId } = await setup();
     await payMinimum(cardId, 'p1', '2026-08-18');

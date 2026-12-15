@@ -5,7 +5,7 @@ import { CardPurchase } from './card-purchase';
 import { cycleMonthIndex, feeDueDate, monthIndexOf } from './billing-cycle';
 import { commissionOwed } from './commission';
 import { CreditCard, YearMonth } from './credit-card';
-import { purchasePlan } from './statement-adjustment';
+import { installmentLabel, purchasePlan } from './statement-adjustment';
 
 export interface CardFeeDue {
   cardId: string;
@@ -113,7 +113,7 @@ export function cardCommitments(
       out.push({
         scheduledExpenseId: purchase.id,
         kind: 'CARD_INSTALLMENT',
-        description: `${purchase.description} (cuota ${inst.number}/${plan.length})`,
+        description: `${purchase.description} (${installmentLabel(purchase, inst.number, plan.length)})`,
         accountId: card.paymentAccountId,
         date: clamp(inst.dueDate),
         amount: inst.total,

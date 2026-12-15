@@ -33,6 +33,7 @@ import {
   type CardFee,
   type Installment,
   type StatementAdjustment,
+  uncountedRows,
   type Transaction,
 } from '@finanzas/domain';
 import {
@@ -265,8 +266,8 @@ function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, b
   if (!balance) {
     return { ...purchaseFields(p), locked, paidCount: p.paidInstallments, installmentCount: p.installments, next: null, commissionOwed: '0', interestOwed: '0', interestOverdue: '0' };
   }
-  // En una compra cuadrada, una cuota del extracto solo de intereses no se cuenta: «cuota 1 de 3» es la primera con capital.
-  const schedule = p.adjustment ? balance.schedule.filter((r) => r.capitalDue.isPositive()) : balance.schedule;
+  // En una compra cuadrada, una cuota del extracto solo de intereses no se cuenta, igual que en Inicio y la proyección.
+  const schedule = balance.schedule.slice(uncountedRows(p));
   const index = schedule.findIndex((r) => r.capitalDue.greaterThan(r.capitalPaid));
   const row = schedule[index];
   return {

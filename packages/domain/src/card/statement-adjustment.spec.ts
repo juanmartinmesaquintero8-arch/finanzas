@@ -2,7 +2,7 @@ import { Money } from '../money/money';
 import { DomainValidationError } from '../shared/domain-validation.error';
 import { Allocation, CardPayment, createCardPayment } from './card-payment';
 import { CardPurchase, CardPurchaseProps } from './card-purchase';
-import { StatementAdjustment } from './statement-adjustment';
+import { StatementAdjustment, uncountedRows } from './statement-adjustment';
 import { computeSchedule } from './purchase-schedule';
 import { cardCommitments } from './card-commitments';
 import { cardCommitmentsWithPayments, cardDebtWithPayments, cardDue } from './card-due';
@@ -194,6 +194,18 @@ describe('los cálculos sin pagos también usan el ajuste', () => {
       ['Avance (cuota 3/4)', 90_133n],
       ['Avance (cuota 4/4)', 88_399n],
     ]);
+  });
+
+  it('una cuota del extracto solo de intereses no se cuenta como cuota: se llama «intereses del extracto», como en la tarjeta', () => {
+    const onlyInterest = make().adjust(adjustment({ capital: cop(0), interest: cop(7_100), balance: cop(260_000), remaining: 3 }));
+    const from = d('2026-12-02');
+    const to = d('2027-12-31');
+    const expected = ['Avance (intereses del extracto)', 'Avance (cuota 1/3)', 'Avance (cuota 2/3)', 'Avance (cuota 3/3)'];
+    expect(cardCommitments([card], [onlyInterest], from, to).map((c) => c.description)).toEqual(expected);
+    expect(cardCommitmentsWithPayments([card], [onlyInterest], [], from, to).map((c) => c.description)).toEqual(expected);
+    expect(uncountedRows(onlyInterest)).toBe(1);
+    expect(uncountedRows(adjusted)).toBe(0);
+    expect(uncountedRows(make())).toBe(0);
   });
 
   it('la comisión se sigue facturando con la primera cuota original, no con la del ajuste', () => {

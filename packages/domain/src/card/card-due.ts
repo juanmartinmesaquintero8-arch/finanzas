@@ -9,6 +9,7 @@ import { cardFeesDue, commissionCommitment, monthInWords } from './card-commitme
 import { commissionLeft, commissionParts } from './commission';
 import { CreditCard, YearMonth } from './credit-card';
 import { computeSchedule, firstInstallmentBilling, purchaseSchedule, ScheduledInstallment } from './purchase-schedule';
+import { installmentLabel } from './statement-adjustment';
 
 /** Algo que se debe hoy en una tarjeta, ya sin lo pagado. */
 export interface DueItem {
@@ -302,7 +303,7 @@ export function cardCommitmentsWithPayments(
       out.push({
         scheduledExpenseId: purchase.id,
         kind: 'CARD_INSTALLMENT',
-        description: `${purchase.description} (cuota ${row.number}/${last})`,
+        description: `${purchase.description} (${installmentLabel(purchase, row.number, last)})`,
         accountId: card.paymentAccountId,
         date: clamp(row.dueDate),
         amount: row.remaining,

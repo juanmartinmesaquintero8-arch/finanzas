@@ -107,6 +107,21 @@ export function adjustedInstallments(
   return plan;
 }
 
+/**
+ * Cuántas filas del comienzo del plan no cuentan como cuota: la del extracto cuando solo cobra intereses (no tiene
+ * capital). Así la tarjeta, Inicio y la proyección numeran igual: «cuota 1 de 3» es la primera con capital.
+ */
+export function uncountedRows(purchase: CardPurchase): number {
+  const a = purchase.adjustment;
+  return a && a.capital.isZero() && a.interest.isPositive() ? 1 : 0;
+}
+
+/** Cómo se llama la fila `number` (desde 1) de un plan de `total` filas en los compromisos. */
+export function installmentLabel(purchase: CardPurchase, number: number, total: number): string {
+  const skip = uncountedRows(purchase);
+  return number <= skip ? 'intereses del extracto' : `cuota ${number - skip}/${total - skip}`;
+}
+
 /** Plan de cuotas de una compra sin pagos: el del ajuste si está cuadrada; si no, el del monto original. */
 export function purchasePlan(purchase: CardPurchase): PlanInstallment[] {
   const adjustment = purchase.adjustment;
