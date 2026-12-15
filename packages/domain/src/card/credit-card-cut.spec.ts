@@ -55,6 +55,15 @@ describe('CreditCard: historial del día de corte', () => {
     expect(c.cuts?.cutForDue(d('2027-01-15'))).toEqual(d('2026-12-28'));
   });
 
+  it('guarda hasta 24 cambios; uno más se rechaza (al cambiar y al restaurar una copia)', () => {
+    const history = Array.from({ length: 24 }, (_, i) => ({ until: new Date(Date.UTC(2026, i, 10)), cutDay: i % 2 === 0 ? 1 : 2 }));
+    const full = CreditCard.create({ ...withCut, cutHistory: history });
+    expect(full.cutHistory).toHaveLength(24);
+    const TOO_MANY = 'Ya cambiaste el día de corte de esta tarjeta 24 veces: no se puede cambiar más.';
+    expect(() => full.withCutDay(5, d('2028-06-01'))).toThrow(TOO_MANY);
+    expect(() => CreditCard.create({ ...withCut, cutHistory: [...history, { until: d('2028-06-01'), cutDay: 3 }] })).toThrow(TOO_MANY);
+  });
+
   it('rechaza un historial sin día de corte', () => {
     expect(() => CreditCard.create({ ...base, cutHistory: [{ until: d('2026-12-13'), cutDay: 1 }] })).toThrow(
       'Una tarjeta sin día de corte no tiene cortes anteriores.',

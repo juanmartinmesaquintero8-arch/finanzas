@@ -20,9 +20,14 @@ const isCutDay = (day: number): boolean => Number.isInteger(day) && day >= 1 && 
 const isDay = (date: Date): boolean => date instanceof Date && !Number.isNaN(date.getTime()) && startOfDayUTC(date).getTime() === date.getTime();
 
 /** Historial del corte: días válidos, distintos del de pago, con fechas (días exactos) en orden estricto. */
+/** Cuántos cambios del día de corte guarda una tarjeta. */
+const MAX_CUT_CHANGES = 24;
+
 function assertCutHistory(history: readonly CutChange[], cutDay: number | undefined, dueDay: number): void {
   if (history.length === 0) return;
   assertDomain(cutDay !== undefined, 'Una tarjeta sin día de corte no tiene cortes anteriores.');
+  // Cada cálculo recorre el historial: un tope evita que una copia dañada o un hábito raro lo haga lento.
+  assertDomain(history.length <= MAX_CUT_CHANGES, `Ya cambiaste el día de corte de esta tarjeta ${MAX_CUT_CHANGES} veces: no se puede cambiar más.`);
   let previous = Number.NEGATIVE_INFINITY;
   for (const change of history) {
     assertDomain(isCutDay(change.cutDay), CUT_RANGE);

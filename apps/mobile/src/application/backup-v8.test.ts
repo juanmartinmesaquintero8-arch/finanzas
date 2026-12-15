@@ -86,6 +86,7 @@ describe('copia v8: el historial del día de corte', () => {
     ['con un día 32', [{ until: '2026-12-15', cutDay: 32 }]],
     ['con un día que no es número', [{ until: '2026-12-15', cutDay: '1' }]],
     ['con un corte igual al día de pago', [{ until: '2026-12-15', cutDay: 15 }]],
+    ['con más de 24 cambios', Array.from({ length: 25 }, (_, i) => ({ until: `20${24 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}-10`, cutDay: 1 + (i % 2) }))],
   ])('un historial %s no es válido', (_, cutHistory) => {
     expect(err(file({ creditCards: [card({ cutHistory })] }))).toMatch(/^La copia no se puede usar: la tarjeta «Visa» tiene/);
   });
