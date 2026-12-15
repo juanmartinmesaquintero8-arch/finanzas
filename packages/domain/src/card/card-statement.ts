@@ -1,6 +1,6 @@
 import { Money } from '../money/money';
 import { addDaysUTC, startOfDayUTC } from '../shared/date';
-import { cutBefore, isBilled, nextPaymentDate } from './billing-cycle';
+import { isBilled, nextPaymentDate } from './billing-cycle';
 import { CardPayment } from './card-payment';
 import { CardPurchase } from './card-purchase';
 import { beyondDue, CardSnapshot, DueItem, snapshotFor } from './card-due';
@@ -59,9 +59,11 @@ export function cardStatement(
   const totalPayment = minimumPayment.add(Money.sum(balances.flatMap(beyondDue), cur));
 
   let period: CardStatement['period'] = null;
-  if (card.cutDay !== undefined) {
-    const to = cutBefore(dueDate, card.cutDay);
-    period = { from: addDaysUTC(cutBefore(to, card.cutDay), 1), to, closed: isBilled({ cutDate: to, dueDate }, today, until) };
+  const cuts = card.cuts;
+  if (cuts !== undefined) {
+    // Del día siguiente al corte del extracto anterior hasta el de este: si el corte cambió, cada uno con el que regía.
+    const to = cuts.cutForDue(dueDate);
+    period = { from: addDaysUTC(cuts.previousCut(dueDate), 1), to, closed: isBilled({ cutDate: to, dueDate }, today, until) };
   }
   return { dueDate, period, installments, interest, fees, commissions, advance, minimumPayment, totalPayment };
 }

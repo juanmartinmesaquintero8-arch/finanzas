@@ -1,4 +1,5 @@
 import { daysInMonthUTC, startOfDayUTC } from '../shared/date';
+import type { CutInput } from './cut-schedule';
 
 /** Fecha con el día `day` (ajustado a fin de mes) del mes `month` (0-11, admite desbordes) del año `year`. */
 export function dateInMonth(year: number, month: number, day: number): Date {
@@ -30,15 +31,23 @@ export function dueAfter(date: Date, dueDay: number): Date {
   return thisMonth.getTime() > date.getTime() ? thisMonth : inMonthIndex(index + 1, dueDay);
 }
 
-/** Mes (índice absoluto) del ciclo de facturación al que pertenece una fecha: del día siguiente al corte anterior hasta el corte. */
-export function cycleMonthIndex(date: Date, cutDay: number): number {
-  return monthIndexOf(cutOnOrAfter(date, cutDay));
+/** Primer corte en la fecha dada o después, con un día de corte o con la regla de la tarjeta (con su historial). */
+function cutFrom(date: Date, cut: CutInput): Date {
+  return typeof cut === 'number' ? cutOnOrAfter(date, cut) : cut.cutOnOrAfter(date);
 }
 
-/** Vencimiento de la cuota de manejo del mes `monthIndex`: sin corte, el día de pago del mes siguiente; con corte, el primer día de pago posterior al corte de ese mes. */
-export function feeDueDate(monthIndex: number, dueDay: number, cutDay?: number): Date {
-  if (cutDay === undefined) return inMonthIndex(monthIndex + 1, dueDay);
-  return dueAfter(inMonthIndex(monthIndex, cutDay), dueDay);
+/** Mes (índice absoluto) del ciclo de facturación al que pertenece una fecha: del día siguiente al corte anterior hasta el corte. */
+export function cycleMonthIndex(date: Date, cut: CutInput): number {
+  return monthIndexOf(cutFrom(date, cut));
+}
+
+/**
+ * Vencimiento de la cuota de manejo del mes `monthIndex`: sin corte, el día de pago del mes siguiente; con corte, el primer
+ * día de pago posterior al primer corte del mes (si el corte cambió y el mes no tiene corte, el primero después).
+ */
+export function feeDueDate(monthIndex: number, dueDay: number, cut?: CutInput): Date {
+  if (cut === undefined) return inMonthIndex(monthIndex + 1, dueDay);
+  return dueAfter(cutFrom(inMonthIndex(monthIndex, 1), cut), dueDay);
 }
 
 /** Último corte (día ajustado a fin de mes) estrictamente anterior a `date`. */

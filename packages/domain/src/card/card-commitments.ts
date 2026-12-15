@@ -5,6 +5,7 @@ import { CardPurchase } from './card-purchase';
 import { cycleMonthIndex, feeDueDate, monthIndexOf } from './billing-cycle';
 import { commissionOwed } from './commission';
 import { CreditCard, YearMonth } from './credit-card';
+import type { CutInput } from './cut-schedule';
 import { installmentLabel, purchasePlan } from './statement-adjustment';
 
 export interface CardFeeDue {
@@ -30,7 +31,7 @@ function formatMonth(index: number): YearMonth {
   return `${String(Math.floor(index / 12)).padStart(4, '0')}-${String((index % 12) + 1).padStart(2, '0')}`;
 }
 
-function purchaseMonths(cardId: string, purchases: readonly CardPurchase[], cutDay?: number): Set<number> {
+function purchaseMonths(cardId: string, purchases: readonly CardPurchase[], cutDay?: CutInput): Set<number> {
   const months = new Set<number>();
   for (const p of purchases) {
     if (p.cardId === cardId) months.add(cutDay === undefined ? monthIndexOf(p.purchaseDate) : cycleMonthIndex(p.purchaseDate, cutDay));
@@ -52,12 +53,13 @@ export function cardFeesDue(card: CreditCard, purchases: readonly CardPurchase[]
   let first = parseMonth(card.feeStartMonth);
   if (card.feesSettledThrough !== undefined) first = Math.max(first, parseMonth(card.feesSettledThrough) + 1);
   // Mes más tardío cuyo vencimiento puede caer en `to` (el mes siguiente sin corte; el mismo mes con corte).
-  const last = monthIndexOf(startOfDayUTC(to)) - (card.cutDay === undefined ? 1 : 0);
-  const withMovement = card.fee.kind === 'ON_MOVEMENT' ? purchaseMonths(card.id, purchases, card.cutDay) : undefined;
+  const cuts = card.cuts;
+  const last = monthIndexOf(startOfDayUTC(to)) - (cuts === undefined ? 1 : 0);
+  const withMovement = card.fee.kind === 'ON_MOVEMENT' ? purchaseMonths(card.id, purchases, cuts) : undefined;
   const result: CardFeeDue[] = [];
   for (let m = first; m <= last; m++) {
     if (withMovement && !withMovement.has(m)) continue;
-    const dueDate = feeDueDate(m, card.dueDay, card.cutDay);
+    const dueDate = feeDueDate(m, card.dueDay, cuts);
     const time = dueDate.getTime();
     if (time < fromTime || time > toTime) continue;
     result.push({ cardId: card.id, month: formatMonth(m), dueDate, amount: card.fee.amount });
@@ -139,8 +141,11 @@ export function cardCommitments(
   return out.sort((a, b) => a.date.getTime() - b.date.getTime());
 }
 
-/** Mes (`YYYY-MM`) de facturación al que pertenece una fecha: el calendario sin corte; con corte, el del primer corte en esa fecha o después. */
-export function billingMonthOf(date: Date, cutDay?: number): YearMonth {
+/**
+ * Mes (`YYYY-MM`) de facturación al que pertenece una fecha: el calendario sin corte; con corte, el del primer corte en
+ * esa fecha o después (con la regla de la tarjeta, `card.cuts`, si el corte cambió).
+ */
+export function billingMonthOf(date: Date, cutDay?: CutInput): YearMonth {
   const day = startOfDayUTC(date);
   return formatMonth(cutDay === undefined ? monthIndexOf(day) : cycleMonthIndex(day, cutDay));
 }

@@ -8,6 +8,7 @@ import { CardPurchase } from './card-purchase';
 import { cardFeesDue, commissionCommitment, monthInWords } from './card-commitments';
 import { commissionLeft, commissionParts } from './commission';
 import { CreditCard, YearMonth } from './credit-card';
+import type { CutInput } from './cut-schedule';
 import { computeSchedule, firstInstallmentBilling, purchaseSchedule, ScheduledInstallment } from './purchase-schedule';
 import { installmentLabel } from './statement-adjustment';
 
@@ -110,7 +111,7 @@ function installmentItems(purchase: CardPurchase, schedule: readonly ScheduledIn
  * La comisión que falta entra en lo debido cuando se factura la cuota 1 original (aunque la compra esté cuadrada
  * con el extracto: la comisión tiene su propia regla); `item` es esa entrada.
  */
-function commissionDue(purchase: CardPurchase, cutDay: number | undefined, owed: Money, today: number, until: number) {
+function commissionDue(purchase: CardPurchase, cutDay: CutInput | undefined, owed: Money, today: number, until: number) {
   const billed = owed.isPositive() && isBilled(firstInstallmentBilling(purchase, cutDay), today, until);
   const item: DueItem | undefined = billed
     ? { kind: 'COMMISSION', purchaseId: purchase.id, dueDate: purchase.firstDueDate, amount: owed, overdue: purchase.firstDueDate.getTime() < today }
@@ -169,9 +170,9 @@ export function cardSnapshot(card: CreditCard, purchases: readonly CardPurchase[
   const open = openPurchases(card.id, purchases);
   const commissions = commissionParts(own);
   const balances = open.map((purchase) => {
-    const schedule = purchaseSchedule(purchase, own, card.cutDay, on, card.dueDay);
+    const schedule = purchaseSchedule(purchase, own, card.cuts, on, card.dueDay);
     const owed = commissionLeft(purchase, commissions.get(purchase.id));
-    const { billed, item } = commissionDue(purchase, card.cutDay, owed, today, until);
+    const { billed, item } = commissionDue(purchase, card.cuts, owed, today, until);
     if (item) due.push(item);
     due.push(...installmentItems(purchase, schedule, today, until));
     return balanceOf(purchase, schedule, owed, billed, today, until);
@@ -257,7 +258,7 @@ export function cardDebtWithPayments(
   currency = 'COP',
 ): Money {
   // El corte cambia el interés de cada cuota y con él la validación de lo pagado: siempre el de la tarjeta.
-  const cutDays = new Map(cards.map((c) => [c.id, c.cutDay]));
+  const cutDays = new Map(cards.map((c) => [c.id, c.cuts]));
   for (const p of purchases) assertDomain(cutDays.has(p.cardId), `La compra «${p.description}» es de una tarjeta que no está en la lista.`);
   return Money.sum(
     purchases
@@ -296,7 +297,7 @@ export function cardCommitmentsWithPayments(
     // Se calcula para toda compra abierta: así la validación detecta comisiones pagadas de más.
     const commission = commissionCommitment(purchase, card, commissionLeft(purchase, commissions.get(purchase.id)), clamp, toTime);
     if (commission) out.push(commission);
-    const schedule = purchaseSchedule(purchase, own, card.cutDay, from, card.dueDay);
+    const schedule = purchaseSchedule(purchase, own, card.cuts, from, card.dueDay);
     const last = schedule[schedule.length - 1]?.number ?? purchase.installments;
     for (const row of schedule) {
       if (row.dueDate.getTime() > toTime || row.remaining.isZero()) continue;

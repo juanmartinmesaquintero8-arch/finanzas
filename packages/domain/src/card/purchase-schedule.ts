@@ -5,6 +5,7 @@ import { cutBefore, isBilled, nextPaymentDate } from './billing-cycle';
 import { lowerCapitals, shortenCapitals } from './capital-recalc';
 import { CardPayment, ExtraMode } from './card-payment';
 import { CardPurchase } from './card-purchase';
+import type { CutInput } from './cut-schedule';
 import { interestOn } from './installments';
 import { PlanInstallment, purchasePlan } from './statement-adjustment';
 
@@ -33,7 +34,7 @@ const time = (date: Date): number => startOfDayUTC(date).getTime();
  * En una compra cuadrada, la primera cuota del saldo no corta antes de la fecha límite del extracto, y la cuota
  * del extracto ya está facturada el día del ajuste (el dueño la copió de un extracto que ya salió).
  */
-function cutDates(purchase: CardPurchase, plan: readonly PlanInstallment[], cutDay?: number): Date[] {
+function cutDates(purchase: CardPurchase, plan: readonly PlanInstallment[], cutDay?: CutInput): Date[] {
   const adjustment = purchase.adjustment;
   return plan.map((inst, k) => {
     const floor = k > 0 ? plan[k - 1].dueDate : adjustment && !inst.fixedInterest ? adjustment.dueDate : purchase.purchaseDate;
@@ -44,18 +45,21 @@ function cutDates(purchase: CardPurchase, plan: readonly PlanInstallment[], cutD
   });
 }
 
-/** Corte de una cuota que vence en `dueDate`: el último corte antes de ella, no antes de `floor`, y siempre antes de vencer. */
-function cutOf(dueDate: Date, floor: Date, cutDay?: number): Date {
+/**
+ * Corte de una cuota que vence en `dueDate`: el del extracto de esa fecha (el último corte antes de ella; si el corte
+ * cambió, el que regía), no antes de `floor`, y siempre antes de vencer.
+ */
+function cutOf(dueDate: Date, floor: Date, cutDay?: CutInput): Date {
   let cut = floor;
   if (cutDay !== undefined) {
-    const statement = cutBefore(dueDate, cutDay);
+    const statement = typeof cutDay === 'number' ? cutBefore(dueDate, cutDay) : cutDay.cutForDue(dueDate);
     if (statement.getTime() > floor.getTime()) cut = statement;
   }
   return cut.getTime() < dueDate.getTime() ? cut : addDaysUTC(dueDate, -1);
 }
 
 /** Corte y vencimiento de la cuota 1 original de la compra (sin ajuste): con ella se factura la comisión. */
-export function firstInstallmentBilling(purchase: CardPurchase, cutDay?: number): { cutDate: Date; dueDate: Date } {
+export function firstInstallmentBilling(purchase: CardPurchase, cutDay?: CutInput): { cutDate: Date; dueDate: Date } {
   const dueDate = purchase.firstDueDate;
   return { cutDate: cutOf(dueDate, purchase.purchaseDate, cutDay), dueDate };
 }
@@ -120,7 +124,7 @@ function applyExtra(rows: Row[], extra: bigint, mode: ExtraMode | undefined, due
 export function computeSchedule(
   purchase: CardPurchase,
   payments: readonly CardPayment[],
-  cutDay?: number,
+  cutDay?: CutInput,
   on?: Date,
   dueDay?: number,
 ): ScheduledInstallment[] {
@@ -240,7 +244,7 @@ export function computeSchedule(
 export function purchaseSchedule(
   purchase: CardPurchase,
   payments: readonly CardPayment[],
-  cutDay: number | undefined,
+  cutDay: CutInput | undefined,
   on: Date,
   dueDay: number,
 ): ScheduledInstallment[] {
