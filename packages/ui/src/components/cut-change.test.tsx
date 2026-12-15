@@ -76,7 +76,7 @@ function api(over: Partial<CardsApi & CutChangeApi> = {}): CardsApi & CutChangeA
 describe('textos del cambio de corte', () => {
   it('periodo, pago mínimo y manejo que se mueve', () => {
     expect(periodText(preview.after, TODAY)).toBe('2 dic – 28 dic');
-    expect(periodText(preview.before, TODAY)).toBe('2 dic – 1 ene 2027');
+    expect(periodText(preview.before, TODAY)).toBe('2 dic 2026 – 1 ene 2027');
     expect(minimumChangeText(preview)).toBe('El pago mínimo baja $20.000.');
     expect(minimumChangeText({ ...preview, minimumChange: '5000' })).toBe('El pago mínimo sube $5.000.');
     expect(minimumChangeText({ ...preview, minimumChange: '0' })).toBe('El pago mínimo no cambia.');
@@ -98,7 +98,7 @@ describe('CardsScreen: cambiar el corte de una tarjeta con pagos', () => {
     await changeCut(a);
     const panel = await screen.findByRole('region', { name: 'Confirmar el nuevo día de corte' });
     expect(panel).toHaveTextContent('Los extractos que ya cortaron no cambian.');
-    expect(panel).toHaveTextContent('Próximo extracto: 2 dic – 28 dic (antes 2 dic – 1 ene 2027).');
+    expect(panel).toHaveTextContent('Próximo extracto: 2 dic – 28 dic (antes 2 dic 2026 – 1 ene 2027).');
     expect(panel).toHaveTextContent('El pago mínimo baja $20.000.');
     expect(panel).toHaveTextContent('Manejo de enero 2027: pasa del 15 ene 2027 al 15 feb 2027.');
     expect(a.cutChangePreview).toHaveBeenCalledWith('c1', { name: 'Visa Ejemplo', dueDay: 15, cutDay: 28, paymentAccountId: 'bc', feeKind: 'NONE' });
