@@ -88,3 +88,65 @@ describe('cutSchedule: el corte cambió y lo ya cerrado se conserva', () => {
     }
   });
 });
+
+describe('cutSchedule: día de pago a fin de mes (29, 30, 31)', () => {
+  const period = (rule: ReturnType<typeof cutSchedule>, due: string) =>
+    `${iso(new Date(rule.previousCut(d(due)).getTime() + 86_400_000))}..${iso(rule.cutForDue(d(due)))}`;
+
+  it('pago 29, corte 28 a 1 el 1 de marzo: el extracto abierto empieza después del último corte viejo', () => {
+    const rule = cutSchedule(1, [{ until: d('2026-02-28'), cutDay: 28 }], 29);
+    expect(period(rule, '2026-03-29')).toBe('2026-03-01..2026-03-01');
+    expect(period(rule, '2026-04-29')).toBe('2026-03-02..2026-04-01');
+  });
+
+  it('pago 31, corte 30 a 24 el 30 de mayo: el extracto abierto empieza el 1 de mayo', () => {
+    const rule = cutSchedule(24, [{ until: d('2026-05-29'), cutDay: 30 }], 31);
+    expect(period(rule, '2026-05-31')).toBe('2026-05-01..2026-05-30');
+    expect(period(rule, '2026-06-30')).toBe('2026-05-31..2026-06-24');
+  });
+
+  it('pago 31, corte 29: antes del cambio el ciclo de una fecha es el del calendario de siempre, aunque ese corte no tenga fecha de pago propia', () => {
+    // El 28 de febrero corta (29 ajustado) pero ninguna fecha de pago lo usa: la del 28 de febrero corta el 29 de enero.
+    const rule = cutSchedule(7, [{ until: d('2026-05-27'), cutDay: 29 }], 31);
+    expect(iso(rule.cutOnOrAfter(d('2026-02-10')))).toBe('2026-02-28');
+    expect(iso(rule.cutOnOrAfter(d('2026-03-01')))).toBe('2026-03-29');
+  });
+
+  it('barrido: con pago 29 a 31 ningún periodo queda vacío ni empieza antes del último corte viejo, y lo ya cortado no cambia', () => {
+    const DAY = 86_400_000;
+    let checked = 0;
+    for (const dueDay of [29, 30, 31]) {
+      for (const oldCut of [1, 2, 15, 27, 28, 29, 30, 31]) {
+        if (oldCut === dueDay) continue;
+        const old = fixedCut(oldCut);
+        for (const newCut of [1, 5, 24, 27, 28, 29, 30, 31]) {
+          if (newCut === dueDay || newCut === oldCut) continue;
+          for (let t = Date.UTC(2026, 0, 3); t < Date.UTC(2027, 0, 1); t += 7 * DAY) {
+            const until = new Date(t);
+            const rule = cutSchedule(newCut, [{ until, cutDay: oldCut }], dueDay);
+            const lastOld = cutBefore(new Date(t + DAY), oldCut).getTime();
+            for (let back = 0; back < 70; back += 3) {
+              const day = new Date(t - back * DAY);
+              const usual = cutOnOrAfter(day, oldCut);
+              if (usual.getTime() <= t) expect(rule.cutOnOrAfter(day)).toEqual(usual);
+            }
+            for (let m = 0; m < 16; m++) {
+              const due = new Date(Date.UTC(2025, 10 + m, Math.min(dueDay, 28)));
+              const dueDate = new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), Math.min(dueDay, new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth() + 1, 0)).getUTCDate())));
+              const to = rule.cutForDue(dueDate).getTime();
+              const from = rule.previousCut(dueDate).getTime();
+              expect(from).toBeLessThan(to);
+              if (old.cutForDue(dueDate).getTime() <= until.getTime()) {
+                expect([from, to]).toEqual([old.previousCut(dueDate).getTime(), old.cutForDue(dueDate).getTime()]);
+              } else if (to > until.getTime()) {
+                expect(from).toBeGreaterThanOrEqual(lastOld);
+              }
+              checked += 1;
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(70_000);
+  }, 60_000);
+});

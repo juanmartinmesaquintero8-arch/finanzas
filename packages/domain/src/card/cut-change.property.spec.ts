@@ -1,6 +1,6 @@
 import { Money } from '../money/money';
 import { addDaysUTC } from '../shared/date';
-import { dueAfter, nextPaymentDate } from './billing-cycle';
+import { cutBefore, dueAfter, nextPaymentDate } from './billing-cycle';
 import { cardCommitmentsWithPayments, cardDebtWithPayments, cardSnapshot } from './card-due';
 import { cardFeesDue } from './card-commitments';
 import { CardPayment, createCardPayment } from './card-payment';
@@ -29,7 +29,8 @@ const otherDay = (r: FixedRandom, ...not: number[]): number => {
 
 /** Tarjeta con corte, manejo al azar y de 1 a 3 compras de enero de 2026. */
 function randomCard(r: FixedRandom): { card: CreditCard; purchases: CardPurchase[] } {
-  const dueDay = Number(r.next(31n)) + 1;
+  // Un tercio con pago a fin de mes (29 a 31): ahí dos fechas de pago pueden compartir corte y otras quedarse sin él.
+  const dueDay = r.next(3n) === 0n ? 29 + Number(r.next(3n)) : Number(r.next(31n)) + 1;
   const cutDay = otherDay(r, dueDay);
   const fees: CardFee[] = [{ kind: 'NONE' }, { kind: 'FIXED_MONTHLY', amount: cop(26_000n) }, { kind: 'ON_MOVEMENT', amount: cop(9_900n) }];
   const card = CreditCard.create({ id: 'c1', name: 'Visa', dueDay, cutDay, paymentAccountId: 'a1', fee: r.pick(fees), feeStartMonth: '2026-01' });
@@ -119,13 +120,14 @@ function load(card: CreditCard, purchases: readonly CardPurchase[], payments: re
 
 describe('propiedades de cambiar el día de corte de una tarjeta con pagos', () => {
   const r = fixedRandom(424242n);
-  const tally = { cases: 0, refused: 0, withPayments: 0, adjusted: 0, earlierCut: 0 };
+  const tally = { cases: 0, refused: 0, withPayments: 0, adjusted: 0, earlierCut: 0, endOfMonth: 0 };
 
   afterAll(() => {
     // Casi todos los cambios deben pasar: un test que rechaza todo sería verde sin probar nada.
-    console.info(`cambio de corte: ${tally.cases} casos, ${tally.withPayments} con pagos, ${tally.adjusted} con compra cuadrada, ${tally.earlierCut} a un corte más temprano, ${tally.refused} rechazados`);
+    console.info(`cambio de corte: ${tally.cases} casos, ${tally.withPayments} con pagos, ${tally.adjusted} con compra cuadrada, ${tally.earlierCut} a un corte más temprano, ${tally.endOfMonth} con pago del 29 al 31, ${tally.refused} rechazados`);
     expect(tally.cases).toBe(600);
     expect(tally.refused).toBeLessThan(tally.cases / 10);
+    expect(tally.endOfMonth).toBeGreaterThan(150);
   });
 
   it.each(Array.from({ length: 600 }, (_, i) => i))('escenario %i', () => {
@@ -139,6 +141,7 @@ describe('propiedades de cambiar el día de corte de una tarjeta con pagos', () 
     if (payments.length > 0) tally.withPayments++;
     if (purchases.some((p) => p.adjustment)) tally.adjusted++;
     if (newCut < card.cutDay!) tally.earlierCut++;
+    if (card.dueDay >= 29) tally.endOfMonth++;
 
     const breaking = firstBreakingPayment(after, purchases, payments, change);
     if (breaking) {
@@ -173,8 +176,10 @@ describe('propiedades de cambiar el día de corte de una tarjeta con pagos', () 
     }
 
     // Desde el cambio, cada extracto empieza el día siguiente al corte del anterior (o lo repite, si dos fechas de pago
-    // comparten corte a fin de mes), o es el de una tarjeta que siempre hubiera tenido el corte nuevo.
+    // comparten corte a fin de mes), o empieza después del último corte viejo (a fin de mes puede no tener fecha de pago
+    // propia), o es el de una tarjeta que siempre hubiera tenido el corte nuevo.
     const onlyNew = fixedCut(newCut);
+    const lastOld = cutBefore(change, card.cutDay!);
     let due = nextPaymentDate(addDaysUTC(change, -100), card.dueDay);
     let previous = cardStatement(after, purchases, payments, due).period!;
     for (let k = 0; k < 12; k++) {
@@ -186,6 +191,7 @@ describe('propiedades de cambiar el día de corte de una tarjeta con pagos', () 
         const allowed = [
           [iso(addDaysUTC(previous.to, 1)), iso(period.to)],
           [iso(previous.from), iso(previous.to)],
+          [iso(addDaysUTC(lastOld, 1)), iso(period.to)],
           [iso(addDaysUTC(onlyNew.previousCut(due), 1)), iso(onlyNew.cutForDue(due))],
         ];
         expect(allowed).toContainEqual(shown);

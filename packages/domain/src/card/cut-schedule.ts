@@ -86,13 +86,22 @@ export function cutSchedule(cutDay: number, history: readonly CutChange[], dueDa
       // El corte del extracto anterior con otro corte (a fin de mes dos fechas de pago comparten corte).
       let previous = dueBefore(due, dueDay);
       while (cutForDue(previous).getTime() >= to.getTime()) previous = dueBefore(previous, dueDay);
-      const statement = cutForDue(previous);
-      // Si es de un tramo anterior, este es el primer extracto del tramo: empieza justo después. Si no, el más reciente.
-      if (statement.getTime() <= segments[index - 1].until) return statement;
-      return statement.getTime() > usual.getTime() ? statement : usual;
+      const statement = cutForDue(previous).getTime();
+      const before = segments[index - 1];
+      if (statement <= before.until) {
+        // Primer extracto del tramo: empieza después del último corte viejo. Con pago a fin de mes ese corte puede no
+        // tener fecha de pago propia (no sale de `statement`), pero igual cerró un periodo.
+        const lastOld = cutBefore(addDaysUTC(new Date(before.until), 1), before.cutDay).getTime();
+        return new Date(Math.max(statement, lastOld));
+      }
+      // Si no, el más reciente entre el extracto anterior y el corte de siempre del tramo.
+      return statement > usual.getTime() ? new Date(statement) : usual;
     },
     cutOnOrAfter: (date) => {
-      // Un extracto corta antes de su fecha de pago: el primero con corte en `date` o después se paga después de `date`.
+      // Antes del primer cambio, el calendario de siempre (a fin de mes hay cortes sin fecha de pago propia).
+      const usual = cutOnOrAfter(date, segments[0].cutDay);
+      if (usual.getTime() <= segments[0].until) return usual;
+      // Después, un extracto corta antes de su fecha de pago: el primero con corte en `date` o después se paga después de `date`.
       let due = dueAfter(date, dueDay);
       while (cutForDue(due).getTime() < date.getTime()) due = dueAfter(due, dueDay);
       return cutForDue(due);
