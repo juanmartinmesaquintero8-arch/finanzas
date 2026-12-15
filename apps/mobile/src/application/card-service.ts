@@ -71,7 +71,7 @@ import {
 import { LegacyLockedError } from '@/data/idb-ledger-store';
 import { latestFeeMonths } from './card-payment-id';
 import { paymentLines } from './card-payment-lines';
-import { INT64_MAX, MAX_CARD_ID, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_TEXT } from './limits';
+import { INT64_MAX, MAX_CARD_ID, adjustmentFits, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_TEXT } from './limits';
 import { AppError, CURRENCY, assertTextLength, isExpected, isoDay, notFound, parseDay, parseMoney, toMessage, writeAction, type ServiceContext } from './support';
 
 /** Categoría de los gastos que no son capital: intereses, comisiones y cuotas de manejo. */
@@ -315,12 +315,9 @@ function figuresOf(card: CreditCard, purchases: readonly CardPurchase[], payment
   return { minimum: minimum.amount.toString(), debt: debt.amount.toString() };
 }
 
-/** Todo lo que puede llegar a cobrar una compra cuadrada (con el interés estimado por encima) debe caber en lo que se guarda. */
+/** Todo lo que puede llegar a cobrar una compra cuadrada debe caber en lo que se guarda. */
 function assertAdjustmentFits(purchase: CardPurchase): void {
-  const a = purchase.adjustment!;
-  const estimated = (a.balance.amount * BigInt(purchase.monthlyRatePpm) * BigInt(a.remaining)) / 1_000_000n;
-  const total = a.capital.amount + a.interest.amount + a.balance.amount + estimated + purchase.commission.amount;
-  if (total > INT64_MAX) throw new AppError(TOO_BIG);
+  if (!adjustmentFits(purchase)) throw new AppError(TOO_BIG);
 }
 
 /** Cuotas de manejo hasta `horizon` con lo que aún falta de cada una (lo pagado con pagos únicos se descuenta). */

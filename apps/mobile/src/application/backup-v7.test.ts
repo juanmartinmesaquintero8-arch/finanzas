@@ -111,6 +111,11 @@ describe('copia v7: el ajuste con el extracto', () => {
     expect(r.ok && r.snapshot.cardPurchases[0]!.adjustment!.dueDayAnchor).toBeUndefined();
   });
 
+  it('un ajuste cuyo total (capital, intereses, saldo e interés estimado) no cabe en los números de la app no es válido', () => {
+    const big = cop('4611686018427387904'); // 2^62: cada monto cabe, la suma no.
+    expect(err(file({ cardPurchases: [purchase({ adjustment: adjustment({ capital: big, balance: big }) })] }))).toBe(BAD_PURCHASE);
+  });
+
   it('un ajuste que no es un objeto no es válido', () => {
     expect(err(file({ cardPurchases: [purchase({ adjustment: 'sí' })] }))).toBe(BAD_PURCHASE);
   });

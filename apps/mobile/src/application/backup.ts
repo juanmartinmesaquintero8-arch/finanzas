@@ -28,7 +28,7 @@ import {
   type TransactionType,
 } from '@finanzas/domain';
 import type { LedgerSnapshot, LedgerWrite } from '@/data/idb-ledger-store';
-import { MAX_CARD_ID, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_IMPORT_TEXT, isInt64 } from './limits';
+import { MAX_CARD_ID, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_IMPORT_TEXT, adjustmentFits, isInt64 } from './limits';
 import { isoDay, parseDay } from './support';
 import { toAccountView, toScheduledView, toTransactionView } from './views';
 
@@ -408,7 +408,7 @@ function parsePurchase(raw: unknown, version: number): CardPurchase {
   const firstDueDate = cardDate(raw.firstDueDate, who);
   const closedOn = raw.closedOn === null || raw.closedOn === undefined ? undefined : cardDate(raw.closedOn, who);
   const adjustment = parseAdjustment(raw.adjustment, who, version);
-  return checked(who, () =>
+  const purchase = checked(who, () =>
     CardPurchase.create({
       id: purchaseId,
       cardId: id(raw.cardId),
@@ -426,6 +426,9 @@ function parsePurchase(raw: unknown, version: number): CardPurchase {
       adjustment,
     }),
   );
+  // Igual que al cuadrar en la app: cada monto cabe, pero la suma de lo que puede cobrar también tiene que caber.
+  if (!adjustmentFits(purchase)) throw invalidData(who);
+  return purchase;
 }
 
 function scopedId(v: unknown, who: string, max = MAX_CARD_ID): string {
