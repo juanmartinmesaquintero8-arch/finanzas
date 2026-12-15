@@ -77,7 +77,20 @@ export function cutSchedule(cutDay: number, history: readonly CutChange[], dueDa
   return {
     cutDay,
     cutForDue,
-    previousCut: (due) => cutForDue(dueBefore(due, dueDay)),
+    previousCut: (due) => {
+      const to = cutForDue(due);
+      // Como siempre: el corte anterior a este con el día de su tramo (en el primero, exactamente igual que antes).
+      const index = segments.findIndex((segment) => to.getTime() <= segment.until);
+      const usual = cutBefore(to, segments[index].cutDay);
+      if (index === 0) return usual;
+      // El corte del extracto anterior con otro corte (a fin de mes dos fechas de pago comparten corte).
+      let previous = dueBefore(due, dueDay);
+      while (cutForDue(previous).getTime() >= to.getTime()) previous = dueBefore(previous, dueDay);
+      const statement = cutForDue(previous);
+      // Si es de un tramo anterior, este es el primer extracto del tramo: empieza justo después. Si no, el más reciente.
+      if (statement.getTime() <= segments[index - 1].until) return statement;
+      return statement.getTime() > usual.getTime() ? statement : usual;
+    },
     cutOnOrAfter: (date) => {
       // Un extracto corta antes de su fecha de pago: el primero con corte en `date` o después se paga después de `date`.
       let due = dueAfter(date, dueDay);
