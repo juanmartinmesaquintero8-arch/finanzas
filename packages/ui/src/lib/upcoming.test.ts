@@ -122,6 +122,11 @@ describe('upcomingLines: un pago por tarjeta y fecha', () => {
     expect(view(lines.slice(0, 5)).map((l) => l[0])).toEqual(['Arriendo', 'Pago de Tarjeta azul', 'Gimnasio', 'Internet']);
   });
 
+  it('sin nombre de tarjeta nunca queda «Pago de » vacío', () => {
+    expect(view(upcomingLines([cardLine('2026-12-18', 1, { cardId: 'x', cardName: '' })]))[0]![0]).toBe('Pago de tarjeta');
+    expect(view(upcomingLines([cardLine('2026-12-18', 1, { cardId: 'x', cardName: '   ' })]))[0]![0]).toBe('Pago de tarjeta');
+  });
+
   it('sin datos de tarjeta (la web y la API) no agrupa nada', () => {
     const plain = [expense('2026-12-18', 1, 'Nevera (cuota 1/12)'), expense('2026-12-18', 1, 'Nevera (cuota 2/12)')];
     expect(upcomingLines(plain).map((l) => l.kind)).toEqual(['single', 'single']);

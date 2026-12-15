@@ -70,7 +70,7 @@ export function upcomingLines(commitments: readonly CommitmentView[]): UpcomingL
     let group = groups.get(key);
     if (!group) {
       group = {
-        line: { kind: 'card', key, cardId: c.card.cardId, title: `Pago de ${c.card.cardName}`, accountId: c.accountId, date: c.date, amount: c.amount, summary: '' },
+        line: { kind: 'card', key, cardId: c.card.cardId, title: `Pago de ${c.card.cardName.trim() || 'tarjeta'}`, accountId: c.accountId, date: c.date, amount: c.amount, summary: '' },
         total: 0n,
         parts: { installments: 0, commissions: 0, fee: false, interest: false, overdue: false },
       };
