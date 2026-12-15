@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import type { CardsApi } from '../lib/cards';
+import type { CutChangeApi } from '../lib/cut-change';
 import { formatDueDate, formatMoneyCompact, formatMonthLong } from '../lib/format';
 import type { Account, CardView, NextInstallmentView, PurchaseView } from '../lib/types';
 import { ConfirmPanel, FeeAwareConfirmPanel } from './CardPanels';
@@ -13,6 +14,7 @@ import ui from './ui.module.css';
 // Carga diferida: los formularios sólo se descargan cuando el usuario los abre.
 const loading = () => <p className={ui.empty}>Cargando…</p>;
 const CardForm = dynamic(() => import('./CardForm').then((m) => m.CardForm), { loading });
+const CardEditor = dynamic(() => import('./CardEditor').then((m) => m.CardEditor), { loading });
 const PurchaseForm = dynamic(() => import('./PurchaseForm').then((m) => m.PurchaseForm), { loading });
 const CardPaymentForm = dynamic(() => import('./CardPaymentForm').then((m) => m.CardPaymentForm), { loading });
 const StatementAdjustForm = dynamic(() => import('./StatementAdjustForm').then((m) => m.StatementAdjustForm), { loading });
@@ -21,7 +23,8 @@ interface Props {
   cards: CardView[];
   accounts: Account[];
   today: string;
-  api: CardsApi;
+  /** Con `cutChangePreview`, cambiar el corte de una tarjeta con pagos se confirma antes de guardar. */
+  api: CardsApi & Partial<CutChangeApi>;
 }
 
 type Mode =
@@ -57,7 +60,7 @@ export function CardsScreen({ cards, accounts, today, api }: Props) {
     return (
       <div ref={formTop} className={styles.formTop}>
         {mode.kind === 'newCard' && <CardForm accounts={accounts} checkRate={(t, b) => api.checkRate(t, b)} onSubmit={(input) => api.createCard(input)} onDone={toList} onCancel={toList} />}
-        {mode.kind === 'editCard' && <CardForm key={mode.card.id} card={mode.card} accounts={accounts} checkRate={(t, b) => api.checkRate(t, b)} checkImpact={(input) => api.cardChangeImpact(mode.card.id, input)} onSubmit={(input) => api.updateCard(mode.card.id, input)} onDone={toList} onCancel={toList} />}
+        {mode.kind === 'editCard' && <CardEditor key={mode.card.id} card={mode.card} accounts={accounts} today={today} api={api} onDone={toList} onCancel={toList} />}
         {mode.kind === 'addPurchase' && <PurchaseForm cards={cards} today={today} api={api} initialCardId={mode.cardId} onDone={toListWith} onCancel={toList} />}
         {mode.kind === 'payCard' && <CardPaymentForm key={mode.card.id} card={mode.card} accounts={accounts} today={today} api={api} onDone={toListWith} onCancel={toList} />}
         {mode.kind === 'adjustPurchase' && <StatementAdjustForm key={mode.purchase.id} card={mode.card} purchase={mode.purchase} today={today} api={api} onDone={toListWith} onCancel={toList} />}

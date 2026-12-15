@@ -1,3 +1,4 @@
+import { formatDueDate, formatMoneyCompact, formatMonthLong } from './format';
 import type { CardInput, FeeImpact } from './types';
 
 /** Un extracto: su periodo, su fecha límite y el pago mínimo si no se paga nada más. Fechas 'YYYY-MM-DD'. */
@@ -33,4 +34,22 @@ export type CutChangePreviewResult = { ok: true; preview: CutChangePreview | nul
 
 export interface CutChangeApi {
   cutChangePreview(cardId: string, input: CardInput): Promise<CutChangePreviewResult>;
+}
+
+/** «2 dic – 28 dic»: el periodo de un extracto. */
+export function periodText(s: Pick<CutStatementView, 'from' | 'to'>, today: string): string {
+  return `${formatDueDate(s.from, today)} – ${formatDueDate(s.to, today)}`;
+}
+
+/** Cómo cambia el pago mínimo del próximo extracto, en una frase. */
+export function minimumChangeText(preview: Pick<CutChangePreview, 'minimumChange'>): string {
+  const change = BigInt(preview.minimumChange);
+  if (change === 0n) return 'El pago mínimo no cambia.';
+  const by = formatMoneyCompact((change < 0n ? -change : change).toString());
+  return change > 0n ? `El pago mínimo sube ${by}.` : `El pago mínimo baja ${by}.`;
+}
+
+/** «Manejo de enero 2027: pasa del 15 ene 2027 al 15 feb 2027.» */
+export function movedFeeText(fee: MovedFeeView, today: string): string {
+  return `Manejo de ${formatMonthLong(fee.month)}: pasa del ${formatDueDate(fee.from, today)} al ${formatDueDate(fee.to, today)}.`;
 }

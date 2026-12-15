@@ -146,7 +146,7 @@ describe('CardsScreen: tarjeta sin día de corte', () => {
     render(<CardsScreen cards={[card({ cutDay: null })]} accounts={accounts} today={TODAY} api={api()} />);
     expect(screen.getByText(NOTICE)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Agregar día de corte a Visa' }));
-    expect(screen.getByLabelText('Día de corte')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Día de corte')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Guardar cambios' })).toBeInTheDocument();
   });
 
