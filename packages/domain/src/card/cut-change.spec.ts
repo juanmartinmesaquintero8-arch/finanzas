@@ -8,6 +8,7 @@ import { firstDueDateFor } from './installments';
 import { cop, d } from './nu.fixtures';
 import { paymentPreview } from './payment-allocation';
 import { purchaseSchedule } from './purchase-schedule';
+import { firstBreakingPayment } from './cut-change';
 
 const iso = (date: Date) => date.toISOString().slice(0, 10);
 
@@ -106,5 +107,25 @@ describe('cambiar el corte de 1 a 28 en una tarjeta con pagos', () => {
 
   it('las proyecciones se pueden calcular con todos los pagos', () => {
     expect(() => cardCommitmentsWithPayments([after], purchases, paid, CHANGE, d('2027-12-31'))).not.toThrow();
+  });
+});
+
+describe('firstBreakingPayment: el pago que habría que deshacer', () => {
+  it('null si la tarjeta se puede calcular con todos los pagos', () => {
+    expect(firstBreakingPayment(after, purchases, paid, CHANGE)).toBeNull();
+    expect(firstBreakingPayment(before, purchases, [], CHANGE)).toBeNull();
+  });
+
+  it('el primer pago con el que ya no cuadra: pagó un interés que con el corte nuevo aún no existía', () => {
+    // El 2 de enero se paga la cuota del 15 (cortada el 1); si el corte 10 rigiera desde el 20 de diciembre, esa cuota
+    // cortaría el 10 de enero con menos capital debido: el interés pagado supera el de la cuota.
+    const more = [...paid];
+    const on = d('2027-01-02');
+    const due = cardStatement(before, purchases, more, on).minimumPayment;
+    const { allocations } = paymentPreview(before, purchases, more, on, due);
+    more.push(createCardPayment({ id: 'x4', cardId: 'c1', seq: 4, paidOn: on, fromAccountId: 'a1', total: due, allocations, transactionIds: [] }));
+    const late = before.withCutDay(10, d('2026-12-20'));
+    expect(() => cardDebtWithPayments([late], purchases, more)).toThrow();
+    expect(firstBreakingPayment(late, purchases, more, on)?.id).toBe('x4');
   });
 });
