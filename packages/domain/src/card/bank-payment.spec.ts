@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Allocation, allocationAmount, CardPayment, createCardPayment } from './card-payment';
 import { CardPurchase, CardPurchaseProps } from './card-purchase';
+import { maxPayment } from './card-due';
 import { cardStatement } from './card-statement';
 import { cop, d, nu } from './nu.fixtures';
 import { paymentPreview } from './payment-allocation';
@@ -143,7 +144,7 @@ describe('abonar como el banco', () => {
     const a = make();
     const b = make({ id: 'b', amount: cop(300_000), installments: 3, paidInstallments: 0, purchaseDate: d('2026-08-20'), firstDueDate: d('2026-10-18') });
     for (const on of ['2026-09-20', '2026-10-01']) {
-      const max = paymentPreview(card, [a, b], [], d(on), cop(1)).allocations && cardStatement(card, [a, b], [], d(on)).totalPayment.amount;
+      const max = maxPayment(card, [a, b], [], d(on)).amount;
       const pv = paymentPreview(card, [a, b], [], d(on), cop(max));
       expect(pv.allocations.reduce((s, x) => s + allocationAmount(x).amount, 0n)).toBe(max);
       const payments = pay([a, b], [], on, Number(max));
