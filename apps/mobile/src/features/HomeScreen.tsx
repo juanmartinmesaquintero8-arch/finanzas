@@ -59,7 +59,7 @@ export function HomeScreen() {
       {spending && spending.total !== '0' && <SpendingHomeCard total={spending.total} href={routes.spending()} />}
       {cardDebt.hasCards && <CardDebtStat debt={cardDebt.debt} />}
       <AccountCards accounts={projection.accounts} editHref={routes.editAccount} />
-      <UpcomingCommitments commitments={projection.commitments} accountNames={names} />
+      <UpcomingCommitments commitments={projection.commitments} accountNames={names} cardsHref={routes.scheduledCards} />
       {reminderDue && <BackupReminder lastBackupAt={lastBackupAt} />}
       <InstallPrompt />
     </>

@@ -219,6 +219,24 @@ describe('cardCommitmentsWithPayments', () => {
     ]);
   });
 
+  it('cada compromiso dice de qué tarjeta es, qué parte es, el interés que aún lleva y si estaba vencido', () => {
+    const p1 = pay(1, d('2026-02-15'), [inst(1, 24_000, 36_000), { kind: 'FEE', month: '2026-01', amount: cop(26_000) }]);
+    const out = cardCommitmentsWithPayments(cards.slice(0, 1), [make()], [p1], d('2026-03-01'), d('2026-03-31'));
+    expect(out.map((c) => [c.card?.cardId, c.card?.part, c.card?.interest.amount, c.card?.overdue])).toEqual([
+      // Cuota 1: su interés ya se pagó; solo falta capital y vencía el 15 feb (se fijó en `from`).
+      ['c1', 'INSTALLMENT', 0n, true],
+      ['c1', 'INSTALLMENT', 23_280n, false],
+      ['c1', 'FEE', 0n, false],
+    ]);
+  });
+
+  it('sin tasa la cuota no lleva interés; la compra de otra tarjeta trae su propia tarjeta', () => {
+    const out = cardCommitmentsWithPayments(cards, [purchases[3]!], [], d('2026-03-01'), d('2026-03-31'));
+    const installments = out.filter((c) => c.card?.part === 'INSTALLMENT');
+    expect(installments.length).toBeGreaterThan(0);
+    expect(installments.every((c) => c.card?.cardId === 'c2' && c.card.interest.isZero())).toBe(true);
+  });
+
   it('pagos de otra tarjeta no cambian nada', () => {
     const elsewhere = pay(1, d('2026-02-15'), [{ kind: 'FEE', month: '2026-01', amount: cop(26_000) }], 'c9');
     expect(cardCommitmentsWithPayments(cards, purchases, [elsewhere], d('2026-01-01'), d('2026-06-30'))).toEqual(
@@ -268,6 +286,26 @@ describe('comisión en lo debido y el pago total (tarjeta nu)', () => {
     expect(cs.map((c) => [c.description, c.date, c.amount.amount])).toEqual([
       ['Avance a cuenta (comisión)', d('2026-12-18'), 5_000n],
       ['Avance a cuenta (cuota 1/8)', d('2026-12-18'), 125_000n],
+    ]);
+  });
+
+  it('lo que vence justo en `from` no está vencido', () => {
+    const out = cardCommitmentsWithPayments([card({ fee: { kind: 'FIXED_MONTHLY', amount: cop(26_000) } })], [make({ commission: cop(5_000) })], [], d('2026-02-15'), d('2026-02-15'));
+    expect(out.map((c) => c.card?.part)).toEqual(['COMMISSION', 'INSTALLMENT', 'FEE']);
+    expect(out.map((c) => [c.date.toISOString().slice(0, 10), c.card?.overdue])).toEqual(out.map(() => ['2026-02-15', false]));
+  });
+
+  it('la comisión vencida queda en `from` y se marca vencida', () => {
+    const cs = cardCommitmentsWithPayments([nu()], [avance()], [], d('2026-12-20'), d('2026-12-31'));
+    const commission = cs.find((c) => c.card?.part === 'COMMISSION')!;
+    expect([commission.date, commission.amount.amount, commission.card?.overdue]).toEqual([d('2026-12-20'), 5_000n, true]);
+  });
+
+  it('la comisión se marca como comisión, sin interés', () => {
+    const cs = cardCommitmentsWithPayments([nu()], [avance()], [], d('2026-11-10'), d('2026-12-31'));
+    expect(cs.map((c) => [c.card?.part, c.card?.interest.amount, c.card?.overdue])).toEqual([
+      ['COMMISSION', 0n, false],
+      ['INSTALLMENT', 0n, false],
     ]);
   });
 

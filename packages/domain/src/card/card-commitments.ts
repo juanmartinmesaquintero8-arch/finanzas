@@ -1,5 +1,5 @@
 import { Money } from '../money/money';
-import { Commitment } from '../projection/projection-engine';
+import { CardCommitmentInfo, Commitment } from '../projection/projection-engine';
 import { startOfDayUTC } from '../shared/date';
 import { CardPurchase } from './card-purchase';
 import { cycleMonthIndex, feeDueDate, monthIndexOf } from './billing-cycle';
@@ -65,6 +65,21 @@ export function cardFeesDue(card: CreditCard, purchases: readonly CardPurchase[]
   return result;
 }
 
+/**
+ * Compromiso de tarjeta que vence el `dueDate` y se muestra el `date` (lo vencido se fija en el inicio del periodo):
+ * está vencido cuando `date` quedó después de su vencimiento real.
+ */
+export function cardLine(
+  base: Omit<Commitment, 'date' | 'card'>,
+  cardId: string,
+  part: CardCommitmentInfo['part'],
+  dueDate: Date,
+  date: Date,
+  interest: Money,
+): Commitment {
+  return { ...base, date, card: { cardId, part, interest, overdue: dueDate.getTime() < date.getTime() } };
+}
+
 /** Compromiso de la comisión que falta de una compra abierta, en la fecha de su cuota 1; nada si no falta o vence después de `toTime`. */
 export function commissionCommitment(
   purchase: CardPurchase,
@@ -74,14 +89,8 @@ export function commissionCommitment(
   toTime: number,
 ): Commitment | undefined {
   if (!owed.isPositive() || purchase.firstDueDate.getTime() > toTime) return undefined;
-  return {
-    scheduledExpenseId: purchase.id,
-    kind: 'CARD_INSTALLMENT',
-    description: `${purchase.description} (comisión)`,
-    accountId: card.paymentAccountId,
-    date: clamp(purchase.firstDueDate),
-    amount: owed,
-  };
+  const base = { scheduledExpenseId: purchase.id, kind: 'CARD_INSTALLMENT', description: `${purchase.description} (comisión)`, accountId: card.paymentAccountId, amount: owed } as const;
+  return cardLine(base, card.id, 'COMMISSION', purchase.firstDueDate, clamp(purchase.firstDueDate), Money.zero(owed.currency));
 }
 
 /**
@@ -107,14 +116,8 @@ export function cardCommitments(
     if (commission) out.push(commission);
     for (const inst of buildInstallmentPlan(purchase)) {
       if (inst.number <= purchase.paidInstallments || inst.dueDate.getTime() > toTime || inst.total.isZero()) continue;
-      out.push({
-        scheduledExpenseId: purchase.id,
-        kind: 'CARD_INSTALLMENT',
-        description: `${purchase.description} (cuota ${inst.number}/${purchase.installments})`,
-        accountId: card.paymentAccountId,
-        date: clamp(inst.dueDate),
-        amount: inst.total,
-      });
+      const base = { scheduledExpenseId: purchase.id, kind: 'CARD_INSTALLMENT', description: `${purchase.description} (cuota ${inst.number}/${purchase.installments})`, accountId: card.paymentAccountId, amount: inst.total } as const;
+      out.push(cardLine(base, card.id, 'INSTALLMENT', inst.dueDate, clamp(inst.dueDate), inst.interest));
     }
   }
 
@@ -122,14 +125,8 @@ export function cardCommitments(
   const beginning = new Date(Date.UTC(2000, 0, 1));
   for (const card of cards) {
     for (const fee of cardFeesDue(card, purchases, beginning, to)) {
-      out.push({
-        scheduledExpenseId: card.id,
-        kind: 'CARD_FEE',
-        description: `Manejo ${card.name} (${monthInWords(fee.month)})`,
-        accountId: card.paymentAccountId,
-        date: clamp(fee.dueDate),
-        amount: fee.amount,
-      });
+      const base = { scheduledExpenseId: card.id, kind: 'CARD_FEE', description: `Manejo ${card.name} (${monthInWords(fee.month)})`, accountId: card.paymentAccountId, amount: fee.amount } as const;
+      out.push(cardLine(base, card.id, 'FEE', fee.dueDate, clamp(fee.dueDate), Money.zero(fee.amount.currency)));
     }
   }
 
