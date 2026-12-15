@@ -789,8 +789,8 @@ export class CardService {
   }
 
   /**
-   * Pago único a la tarjeta: reparte el valor (lo vencido, lo del periodo y el adelanto de las próximas cuotas) y guarda
-   * el pago con sus movimientos en una sola escritura. Repetir el mismo `paymentId` no registra nada más.
+   * Pago único a la tarjeta: reparte el valor como el banco (lo vencido, lo del periodo, el pago siguiente y lo que baja
+   * las cuotas que siguen, con «bajar la cuota») y guarda el pago con sus movimientos en una sola escritura. Repetir el mismo `paymentId` no registra nada más.
    */
   payCard(cardId: string, input: CardPaymentInput): Promise<ActionResult> {
     return writeAction(this.ctx, async () => {
@@ -825,6 +825,7 @@ export class CardService {
         paidOn,
         fromAccountId: input.fromAccountId,
         total: amount,
+        ...(preview.extraMode ? { extraMode: preview.extraMode } : {}),
         allocations: preview.allocations,
         transactionIds: movements.map((t) => t.id),
       });
@@ -975,7 +976,8 @@ export class CardService {
     const parts: { amount: Money; description: string; category?: string }[] = [];
     for (const p of preview.purchases) {
       const purchase = byId.get(p.purchaseId)!;
-      parts.push({ amount: p.capital.add(p.advanceCapital), description: fitDescription(purchase.description, ' (pago de tarjeta)'), category: purchase.category });
+      // Todo el capital de la compra en un movimiento: lo que se debía, lo del pago siguiente y lo que baja sus cuotas.
+      parts.push({ amount: p.capital.add(p.advanceCapital).add(p.extra), description: fitDescription(purchase.description, ' (pago de tarjeta)'), category: purchase.category });
       parts.push({ amount: p.interest, description: fitDescription(`Intereses ${purchase.description}`, ''), category: INTEREST_CATEGORY });
       parts.push({ amount: p.commission, description: fitDescription(purchase.description, ' (comisión)'), category: INTEREST_CATEGORY });
     }

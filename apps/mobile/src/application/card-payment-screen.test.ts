@@ -98,7 +98,7 @@ describe('desglose para la pantalla', () => {
   it('pago exacto: nada pendiente, sin plata de más', async () => {
     const { cardId } = await setup();
     const result = await s.cards.previewCardPayment(cardId, pay({ amount: '124000' }));
-    expect(result.ok && result.preview).toMatchObject({ pending: '0', advance: '0', advanceDueDates: [] });
+    expect(result.ok && result.preview).toMatchObject({ pending: '0', purchases: [{ advanceCapital: '0', advanceDueDates: [], extra: '0', lowered: null }] });
   });
 
   it('pago parcial con algo vencido: dice cuánto queda pendiente', async () => {
@@ -108,18 +108,17 @@ describe('desglose para la pantalla', () => {
     expect(result.ok && result.preview.pending).toBe('24000');
   });
 
-  it('plata de más: es adelanto, con las fechas de las cuotas que adelanta', async () => {
+  it('plata de más: el pago siguiente de cada compra, con su fecha, y lo demás baja las cuotas de la más antigua', async () => {
     const { cardId, purchaseId } = await setup();
     const sofaId = await addSofa(cardId);
-    // Se deben 224.000 (124.000 de la Nevera y 100.000 del Sofá); los otros 400.000 adelantan las cuotas de mayo y junio de las dos.
+    // Se deben 224.000 (124.000 de la Nevera y 100.000 del Sofá); 200.000 van al pago de mayo de las dos y los otros
+    // 200.000 bajan las 10 cuotas que siguen de la Nevera (la más antigua) de 100.000 a 80.000.
     const result = await s.cards.previewCardPayment(cardId, pay({ amount: '624000' }));
     expect(result.ok && result.preview).toMatchObject({
       purchases: [
-        { purchaseId, interest: '24000', capital: '100000', advanceCapital: '200000', paidOff: false },
-        { purchaseId: sofaId, interest: '0', capital: '100000', advanceCapital: '200000', paidOff: false },
+        { purchaseId, interest: '24000', capital: '100000', advanceCapital: '100000', advanceDueDates: ['2026-05-15'], extra: '200000', lowered: { count: 10, amount: '80000' }, paidOff: false },
+        { purchaseId: sofaId, interest: '0', capital: '100000', advanceCapital: '100000', advanceDueDates: ['2026-05-15'], extra: '0', lowered: null, paidOff: false },
       ],
-      advance: '400000',
-      advanceDueDates: ['2026-05-15', '2026-06-15'],
     });
   });
 });
@@ -163,16 +162,17 @@ describe('la lista con pagos nuevos', () => {
     expect(card.purchases[0]!.next).toEqual({ number: 1, dueDate: '2026-04-15', capital: '74000' });
   });
 
-  it('con las cuotas 2 y 3 adelantadas, la próxima es la 4 con todo su capital, aunque la 2 y la 3 aún vayan a tener intereses', async () => {
+  it('con la cuota 2 adelantada y las demás bajadas, la próxima es la 3 con su capital nuevo, aunque la 2 aún vaya a tener intereses', async () => {
     const { cardId } = await setup();
+    // 124.000 de la 1, 100.000 a la 2 y 100.000 bajan las 10 que siguen de 100.000 a 90.000.
     expect(await s.cards.payCard(cardId, { ...pay({ amount: '324000' }), paymentId: 'pago-1' })).toEqual({ ok: true });
-    expect((await cardView()).purchases[0]).toMatchObject({ paidCount: 3, installmentCount: 12, next: { number: 4, dueDate: '2026-07-15', capital: '100000' } });
+    expect((await cardView()).purchases[0]).toMatchObject({ paidCount: 2, installmentCount: 12, next: { number: 3, dueDate: '2026-06-15', capital: '90000' } });
   });
 
   it('con media cuota adelantada, la próxima es esa cuota y solo lo que falta de su capital', async () => {
     const { cardId } = await setup();
-    expect(await s.cards.payCard(cardId, { ...pay({ amount: '274000' }), paymentId: 'pago-1' })).toEqual({ ok: true });
-    expect((await cardView()).purchases[0]).toMatchObject({ paidCount: 2, installmentCount: 12, next: { number: 3, dueDate: '2026-06-15', capital: '50000' } });
+    expect(await s.cards.payCard(cardId, { ...pay({ amount: '174000' }), paymentId: 'pago-1' })).toEqual({ ok: true });
+    expect((await cardView()).purchases[0]).toMatchObject({ paidCount: 1, installmentCount: 12, next: { number: 2, dueDate: '2026-05-15', capital: '50000' } });
   });
 
   it('sin capital por pagar pero con interés ya fijado, dice cuánto interés falta', async () => {
@@ -348,8 +348,8 @@ describe('borrar una compra que recibió plata de un pago nuevo', () => {
     const card = await cardView();
     expect(card.purchases.map((p) => p.description)).toEqual(['Sofá']);
     expect(card.overdue).toBe('0');
-    // Al Sofá le tocaron su cuota 1 y el adelanto de la 2 y la 3: 600.000 − 300.000.
-    expect((await s.cards.debtSummary()).debt).toBe('300000');
+    // Al Sofá le tocaron su cuota 1 y el pago siguiente (la 2): 600.000 − 200.000. Lo de más fue a la Nevera.
+    expect((await s.cards.debtSummary()).debt).toBe('400000');
     expect((await s.cards.paymentShortcuts(cardId, '2026-04-15')).ok).toBe(true);
 
     expect(await s.cards.undoLastCardPayment(cardId, { paymentId: 'pago-1' })).toEqual({ ok: true });

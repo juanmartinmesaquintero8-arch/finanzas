@@ -61,13 +61,14 @@ describe('Pagar tarjeta de punta a punta', () => {
     );
     expect(screen.queryByRole('button', { name: 'Deshacer último pago: Nevera' })).toBeNull();
 
-    // 2) Plata de más: no se pregunta nada; adelanta las próximas cuotas.
+    // 2) Plata de más: no se pregunta nada; paga la cuota del pago siguiente y lo demás baja las cuotas que siguen.
     await pay('500000');
     expect(screen.queryByRole('radiogroup')).toBeNull();
     expect(screen.queryByRole('radio')).toBeNull();
-    // Capital: 24.000 vencidos y 100.000 de la cuota 2; interés de la cuota 2: 22.000; lo demás (354.000) es adelanto.
-    expect(screen.getByText((_, el) => el?.tagName === 'LI' && el.textContent === 'Nevera: $124.000 de capital y $22.000 de intereses')).toBeInTheDocument();
-    expect(screen.getByText('$354.000 quedan como adelanto de los pagos desde el 15 jun')).toBeInTheDocument();
+    // Capital: 24.000 vencidos y 100.000 de la cuota 2; interés de la cuota 2: 22.000; 100.000 a la cuota 3 (15 jun) y
+    // 254.000 bajan las 9 que siguen: 646.000 en 9, la mayor de 71.778.
+    const line = 'Nevera: $124.000 de capital y $22.000 de intereses. $100.000 al pago del 15 jun. $254.000 bajan tus cuotas siguientes: quedan 9 de $71.778.';
+    expect(screen.getByText((_, el) => el?.tagName === 'LI' && el.textContent === line)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
     expect(await screen.findByText('Pago registrado.')).toBeInTheDocument();
     await vi.waitFor(() => expect(screen.queryByText(/^Vencido/)).toBeNull());
