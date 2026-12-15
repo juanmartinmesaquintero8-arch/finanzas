@@ -104,6 +104,23 @@ const ADJUST_CHANGED = 'La tarjeta cambió mientras cuadrabas la compra. Revisa 
 const touchesInstallments = (payment: CardPayment, purchaseId: string): boolean =>
   payment.allocations.some((a) => (a.kind === 'INSTALLMENT' || a.kind === 'EXTRA') && a.purchaseId === purchaseId);
 
+/** El primer pago posterior al ajuste de la compra que le tocó las cuotas; null si no hay (o si no está cuadrada). */
+const touchedSinceAdjustment = (purchase: CardPurchase, payments: readonly CardPayment[]): CardPayment | null => {
+  const adjustment = purchase.adjustment;
+  return (adjustment && payments.find((p) => p.seq > adjustment.afterSeq && touchesInstallments(p, purchase.id))) || null;
+};
+
+/**
+ * Por qué no se puede volver a cuadrar ni quitar el ajuste: esos pagos se repartieron con las cuotas del ajuste, y otro
+ * plan no los entendería. Todo pago hasta `afterSeq` que toca la compra se hizo con el plan original. null si se puede.
+ */
+function adjustmentLock(purchase: CardPurchase, payments: readonly CardPayment[], today: string, action: string): string | null {
+  const touched = touchedSinceAdjustment(purchase, payments);
+  if (!touched) return null;
+  const when = formatDueDate(isoDay(touched.paidOn), today);
+  return `Después de cuadrarla, esta compra recibió pagos de la tarjeta (el primero, el ${when}). Para ${action}, primero deshaz esos pagos con «Deshacer último pago de la tarjeta».`;
+}
+
 /** Las compras a las que algún pago de tarjeta les reparte plata. */
 const purchasesWithPayments = (payments: readonly CardPayment[]): Set<string> =>
   new Set(payments.flatMap((p) => p.allocations.flatMap((a) => (a.kind === 'FEE' ? [] : [a.purchaseId]))));
@@ -898,19 +915,16 @@ export class CardService {
       const adjustment = purchase.adjustment;
       if (!adjustment) return; // Segundo toque.
       const payments = await this.ctx.cardPayments.findByCard(purchase.cardId);
-      const touched = payments.find((p) => p.seq > adjustment.afterSeq && touchesInstallments(p, purchase.id));
-      if (touched) {
-        const when = formatDueDate(isoDay(touched.paidOn), todayISO(this.ctx.now()));
-        throw new AppError(
-          `Después de cuadrarla, esta compra recibió pagos de la tarjeta (el primero, el ${when}). Para quitar el ajuste, primero deshaz esos pagos con «Deshacer último pago de la tarjeta».`,
-        );
-      }
+      const locked = adjustmentLock(purchase, payments, todayISO(this.ctx.now()), 'quitar el ajuste');
+      if (locked) throw new AppError(locked);
       if (!(await this.ctx.ledger.writeAdjustment(purchase, purchase.withoutAdjustment(), lastSeqOf(payments)))) throw new AppError(ADJUST_CHANGED);
     });
   }
 
   /** La compra cuadrada con lo que se copió del extracto: fecha límite la próxima de pago y el último pago de la tarjeta. */
   private adjustedPurchase(purchase: CardPurchase, card: CreditCard, payments: readonly CardPayment[], input: AdjustmentInput, today: Date): CardPurchase {
+    const locked = adjustmentLock(purchase, payments, isoDay(today), 'volver a cuadrarla');
+    if (locked) throw new AppError(locked);
     const adjustment: StatementAdjustment = {
       madeOn: today,
       afterSeq: lastSeqOf(payments),
