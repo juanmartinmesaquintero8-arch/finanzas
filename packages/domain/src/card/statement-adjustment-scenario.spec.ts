@@ -72,8 +72,8 @@ function paymentsOfA(): CardPayment[] {
     const on = d(day);
     const minimum = cardStatement(card, [advanceA], payments, on).minimumPayment;
     const amount = i === 3 ? minimum.add(cop(140_000)) : minimum;
-    const { allocations } = paymentPreview(card, [advanceA], payments, on, amount);
-    payments.push(createCardPayment({ id: `x${i + 1}`, cardId: 'c1', seq: i + 1, paidOn: on, fromAccountId: 'a1', total: amount, allocations, transactionIds: [] }));
+    const { allocations, extraMode } = paymentPreview(card, [advanceA], payments, on, amount);
+    payments.push(createCardPayment({ id: `x${i + 1}`, cardId: 'c1', seq: i + 1, paidOn: on, fromAccountId: 'a1', total: amount, extraMode, allocations, transactionIds: [] }));
   });
   return payments;
 }
@@ -122,8 +122,8 @@ describe('cuadrar con un extracto inventado', () => {
   it('pagar el mínimo el día límite no deja nada vencido y el mes siguiente cobra la primera cuota nueva', () => {
     const due = d('2026-12-18');
     const minimum = cardStatement(card, after, payments, due).minimumPayment;
-    const { allocations } = paymentPreview(card, after, payments, due, minimum);
-    const paid = [...payments, createCardPayment({ id: 'x5', cardId: 'c1', seq: 5, paidOn: due, fromAccountId: 'a1', total: minimum, allocations, transactionIds: [] })];
+    const { allocations, extraMode } = paymentPreview(card, after, payments, due, minimum);
+    const paid = [...payments, createCardPayment({ id: 'x5', cardId: 'c1', seq: 5, paidOn: due, fromAccountId: 'a1', total: minimum, extraMode, allocations, transactionIds: [] })];
     const nextDay = d('2026-12-19');
     expect(cardSnapshot(card, after, paid, nextDay).due.filter((i) => i.overdue)).toEqual([]);
     const january = cardSnapshot(card, after, paid, d('2026-12-30')).due.filter((i) => i.purchaseId === 'pa');

@@ -3,7 +3,7 @@ import { CardPurchase } from './card-purchase';
 import { cardDue, isBilled, maxPayment, nextPaymentDate, purchaseBalances } from './card-due';
 import { cardStatement } from './card-statement';
 import { CreditCard } from './credit-card';
-import { allocatePayment, paymentPreview } from './payment-allocation';
+import { allocatePayment, paymentPreview, extraModeFor } from './payment-allocation';
 import { avance, cop, d, nu } from './nu.fixtures';
 import { fixedRandom, nextPaymentDay, randomCardScenario, randomPaymentAmount } from './card-scenarios.fixtures';
 
@@ -11,18 +11,10 @@ const amounts = (s: ReturnType<typeof cardStatement>) =>
   [s.installments, s.interest, s.fees, s.commissions, s.advance, s.minimumPayment, s.totalPayment].map((m) => m.amount);
 const dueSum = (c: CreditCard, ps: CardPurchase[], pays: CardPayment[], on: Date) =>
   cardDue(c, ps, pays, on).reduce((a, i) => a + i.amount.amount, 0n);
-const pay = (c: CreditCard, ps: CardPurchase[], paidOn: string, amount: number): CardPayment[] => [
-  createCardPayment({
-    id: 'x',
-    cardId: 'c1',
-    seq: 1,
-    paidOn: d(paidOn),
-    fromAccountId: 'a1',
-    total: cop(amount),
-    allocations: allocatePayment(cardDue(c, ps, [], d(paidOn)), cop(amount), { purchases: purchaseBalances(c, ps, [], d(paidOn)) }),
-    transactionIds: [],
-  }),
-];
+const pay = (c: CreditCard, ps: CardPurchase[], paidOn: string, amount: number): CardPayment[] => {
+  const allocations = allocatePayment(cardDue(c, ps, [], d(paidOn)), cop(amount), { purchases: purchaseBalances(c, ps, [], d(paidOn)), dueDay: c.dueDay });
+  return [createCardPayment({ id: 'x', cardId: 'c1', seq: 1, paidOn: d(paidOn), fromAccountId: 'a1', total: cop(amount), ...extraModeFor(allocations), allocations, transactionIds: [] })];
+};
 
 describe('cardStatement', () => {
   it('Nu 1 dic: fecha límite 18 dic, periodo 29 oct – 28 nov, 125.000 + 20.000 + 5.000 = 150.000; total 1.025.000', () => {
@@ -42,13 +34,15 @@ describe('cardStatement', () => {
     expect(amounts(s)).toEqual([125_000n, 12_500n, 0n, 0n, 125_000n, 12_500n, 637_500n]);
   });
 
-  it('REVIEW 1: el 1 feb con dos compras: cuotas 425.000, adelanto 175.000, mínimo 250.000 = Σ cardDue', () => {
+  it('REVIEW 1, como el banco: el 1 feb con dos compras: lo de más bajó las cuotas del avance; cuotas 395.834 sin adelanto = Σ cardDue', () => {
+    // 1 dic: 430.000 de lo debido, 425.000 al pago del 18 ene y 175.000 bajan las 6 cuotas que siguen del avance
+    // (750.000 → 575.000: 95.834, 95.834, 95.833…). El 1 feb: cuota 3 del avance (95.834) y del televisor (300.000).
     const tv = avance({ id: 'tv', description: 'Televisor', amount: cop(900_000), installments: 3, purchaseDate: d('2026-11-05'), commission: undefined });
     const ps = [avance(), tv];
     const pays = pay(nu(), ps, '2026-12-01', 1_030_000);
     const s = cardStatement(nu(), ps, pays, d('2027-02-01'));
     expect(s.dueDate).toEqual(d('2027-02-18'));
-    expect(amounts(s).slice(0, 6)).toEqual([425_000n, 0n, 0n, 0n, 175_000n, 250_000n]);
+    expect(amounts(s).slice(0, 6)).toEqual([395_834n, 0n, 0n, 0n, 0n, 395_834n]);
     expect(s.minimumPayment.amount).toBe(dueSum(nu(), ps, pays, d('2027-02-01')));
     expect(s.totalPayment.amount).toBe(maxPayment(nu(), ps, pays, d('2027-02-01')).amount);
   });
@@ -174,7 +168,7 @@ describe('cardStatement: propiedades (simulación con generador fijo)', () => {
           const key = `${a.purchaseId}:${a.number}`;
           if (!due.has(key)) advanced.set(key, (advanced.get(key) ?? 0n) + a.capital.amount);
         }
-        payments.push(createCardPayment({ id: `x${step}`, cardId: 'c1', seq: step + 1, paidOn: day, fromAccountId: 'a1', total: cop(amount), allocations: pv.allocations, transactionIds: [] }));
+        payments.push(createCardPayment({ id: `x${step}`, cardId: 'c1', seq: step + 1, paidOn: day, fromAccountId: 'a1', total: cop(amount), ...extraModeFor(pv.allocations), allocations: pv.allocations, transactionIds: [] }));
       }
     }
     expect(checks).toBeGreaterThan(300);

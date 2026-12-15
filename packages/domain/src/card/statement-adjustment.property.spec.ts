@@ -16,9 +16,9 @@ const cop = (n: bigint) => Money.of(n, 'COP');
 /** Paga el monto dado el día `on` con el reparto de la app y lo agrega a `payments`. */
 function payOn(card: CreditCard, purchases: readonly CardPurchase[], payments: CardPayment[], on: Date, amount: bigint): void {
   if (amount <= 0n) return;
-  const { allocations } = paymentPreview(card, purchases, payments, on, cop(amount));
+  const { allocations, extraMode } = paymentPreview(card, purchases, payments, on, cop(amount));
   const seq = payments.length + 1;
-  payments.push(createCardPayment({ id: `x${seq}`, cardId: 'c1', seq, paidOn: on, fromAccountId: 'a1', total: cop(amount), allocations, transactionIds: [] }));
+  payments.push(createCardPayment({ id: `x${seq}`, cardId: 'c1', seq, paidOn: on, fromAccountId: 'a1', total: cop(amount), extraMode, allocations, transactionIds: [] }));
 }
 
 /** Ajuste al azar, como si se copiara del extracto de la próxima fecha de pago. */
