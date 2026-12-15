@@ -12,6 +12,7 @@ import {
   type ScheduledIncome,
 } from '@finanzas/domain';
 import { todayISO, type ProjectionWithIncome } from '@finanzas/ui';
+import { commitmentView } from './commitment-view';
 import { CURRENCY, isoDay, parseDay, type ServiceContext } from './support';
 
 interface Base {
@@ -89,23 +90,7 @@ export class SummaryService {
       committed: projection.committed.toJSON(),
       availableBalance: projection.availableBalance.toJSON(),
       isShortfall: projection.isShortfall,
-      commitments: projection.commitments.map((c) => ({
-        scheduledExpenseId: c.scheduledExpenseId,
-        description: c.description,
-        accountId: c.accountId,
-        date: isoDay(c.date),
-        amount: c.amount.toJSON(),
-        // Para juntar en Inicio lo de cada tarjeta por fecha; los gastos programados no lo llevan.
-        ...(c.card && {
-          card: {
-            cardId: c.card.cardId,
-            cardName: cardNames.get(c.card.cardId) ?? '',
-            part: c.card.part,
-            hasInterest: c.card.interest.isPositive(),
-            overdue: c.card.overdue,
-          },
-        }),
-      })),
+      commitments: projection.commitments.map((c) => commitmentView(c, cardNames)),
       accounts: projection.accounts.map((a) => ({
         accountId: a.accountId,
         name: names.get(a.accountId) ?? '',

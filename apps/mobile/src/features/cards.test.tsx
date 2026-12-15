@@ -210,7 +210,8 @@ describe('Inicio con tarjetas', () => {
     await services.scheduled.create({ description: 'Arriendo', amount: '400000', accountId, frequency: 'MONTHLY', startDate: '2026-03-20' });
     const projection = await services.summary.projection('2026-06-10');
     const april = projection.commitments.filter((c) => c.date === '2026-04-15');
-    expect(april.every((c) => c.card?.cardName === 'Tarjeta azul')).toBe(true);
+    const installment = { cardId: card.id, cardName: 'Tarjeta azul', part: 'INSTALLMENT', hasInterest: true, overdue: false };
+    expect(april.map((c) => c.card)).toEqual([installment, installment, installment, installment, { ...installment, part: 'FEE', hasInterest: false }]);
     const aprilTotal = april.reduce((a, c) => a + BigInt(c.amount.amount), 0n);
 
     await renderWithServices(<HomeScreen />, services);
