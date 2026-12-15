@@ -282,8 +282,11 @@ async function registerAdvance(page: Page): Promise<void> {
   await expect(advanceCard(page).getByText('cuota 1 de 8 · $125.000 el 18 dic', { exact: true })).toBeVisible();
 }
 
-/** Paga con «Otro valor» desde la lista de tarjetas: 130.000 son lo del mes y el resto, `advance`, es adelanto. */
-async function payOther(page: Page, typed: string, shown: string, advance: string): Promise<void> {
+/**
+ * Paga con «Otro valor» desde la lista de tarjetas: 130.000 son lo del mes y el resto va al pago siguiente y, si sobra,
+ * baja las cuotas que siguen. `extra` es lo que la línea del avance dice de eso.
+ */
+async function payOther(page: Page, typed: string, shown: string, extra: string): Promise<void> {
   await page.getByRole('button', { name: `Pagar tarjeta ${NU}` }).click();
   await expect(page.getByRole('button', { name: 'Pago mínimo $130.000' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pago total $1.005.000' })).toBeVisible();
@@ -293,15 +296,14 @@ async function payOther(page: Page, typed: string, shown: string, advance: strin
 
   const breakdown = page.getByRole('region', { name: `Así se reparte tu pago de ${shown}` });
   await expect(breakdown.getByText('Desde Bancolombia, el 1 dic', { exact: true })).toBeVisible();
-  await expect(breakdown.getByRole('listitem')).toHaveText(['Avance a cuenta: $125.000 de capital y $5.000 de comisión']);
-  await expect(breakdown.getByText(advance, { exact: true })).toBeVisible();
+  await expect(breakdown.getByRole('listitem')).toHaveText([`Avance a cuenta: $125.000 de capital y $5.000 de comisión. ${extra}`]);
   // La plata de más ya no pregunta nada.
   await expect(page.getByRole('radiogroup')).toHaveCount(0);
   await breakdown.getByRole('button', { name: 'Sí, registrar el pago' }).click();
   await expect(page.getByText('Pago registrado.')).toBeVisible();
 }
 
-test('avance como en Nu: 8 cuotas de $125.000, comisión, adelanto y deshacer, sin violaciones de CSP', async ({ page }) => {
+test('avance como en Nu: 8 cuotas de $125.000, comisión, plata de más y deshacer, sin violaciones de CSP', async ({ page }) => {
   const consoleErrors = await watchViolations(page);
   await registerAdvance(page);
 
@@ -330,10 +332,10 @@ test('avance como en Nu: 8 cuotas de $125.000, comisión, adelanto y deshacer, s
   await expectNoViolations(page, consoleErrors);
   await expectBalance(page, '$ 5.000.000', '$ 4.870.000');
 
-  // 3) Pagar de más: lo que sobra adelanta las cuotas de enero y febrero, y la próxima es la 4.
+  // 3) Pagar de más, como el banco: 125.000 al pago de enero y 125.000 bajan las 6 cuotas que siguen; la próxima es la 3.
   await page.goto('programados/?tipo=tarjetas');
-  await payOther(page, '380000', '$380.000', '$250.000 quedan como adelanto de los pagos desde el 18 ene');
-  await expect(card.getByText('cuota 4 de 8 · $125.000 el 18 mar 2027', { exact: true })).toBeVisible();
+  await payOther(page, '380000', '$380.000', '$125.000 al pago del 18 ene. $125.000 bajan tus cuotas siguientes: quedan 6 de $104.167.');
+  await expect(card.getByText('cuota 3 de 8 · $104.167 el 18 feb 2027', { exact: true })).toBeVisible();
   await expect(card.getByText('Debes en total $625.000', { exact: true })).toBeVisible();
   await expect(card.getByText(/^Comisión/)).toHaveCount(0);
   await expectStatement(page, december, [
@@ -375,7 +377,7 @@ test('copia de seguridad: el avance pagado en parte se recupera en un navegador 
   await registerAdvance(page);
   await page.clock.setFixedTime(new Date('2026-12-01T12:00:00-05:00'));
   await page.reload();
-  await payOther(page, '200000', '$200.000', '$70.000 quedan como adelanto del pago del 18 ene');
+  await payOther(page, '200000', '$200.000', '$70.000 al pago del 18 ene.');
 
   // Entre el pago y el corte, el mínimo de enero aún está en 0: el extracto dice cuándo cierra.
   await page.clock.setFixedTime(new Date('2026-12-20T12:00:00-05:00'));
