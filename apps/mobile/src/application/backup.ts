@@ -23,16 +23,17 @@ import {
   type CardPayment,
   type ExtraMode,
   type Frequency,
+  type StatementAdjustment,
   type Transaction,
   type TransactionType,
 } from '@finanzas/domain';
 import type { LedgerSnapshot, LedgerWrite } from '@/data/idb-ledger-store';
-import { MAX_CARD_ID, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_IMPORT_TEXT, isInt64 } from './limits';
+import { MAX_CARD_ID, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_IMPORT_TEXT, adjustmentFits, isInt64 } from './limits';
 import { isoDay, parseDay } from './support';
 import { toAccountView, toScheduledView, toTransactionView } from './views';
 
 /** Versión del formato del archivo. Subirla cuando cambie la forma de los datos. */
-export const BACKUP_VERSION = 6;
+export const BACKUP_VERSION = 7;
 
 /** Tamaño máximo del archivo de copia (bytes). */
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
@@ -89,6 +90,20 @@ function toCardRow(c: CreditCard) {
   };
 }
 
+function toAdjustmentRow(a: StatementAdjustment) {
+  return {
+    madeOn: isoDay(a.madeOn),
+    afterSeq: a.afterSeq,
+    dueDate: isoDay(a.dueDate),
+    capital: a.capital.toJSON(),
+    interest: a.interest.toJSON(),
+    balance: a.balance.toJSON(),
+    remaining: a.remaining,
+    nextDueDate: isoDay(a.nextDueDate),
+    ...(a.dueDayAnchor === undefined ? {} : { dueDayAnchor: a.dueDayAnchor }),
+  };
+}
+
 function toPurchaseRow(p: CardPurchase) {
   return {
     id: p.id,
@@ -104,6 +119,8 @@ function toPurchaseRow(p: CardPurchase) {
     closedOn: p.closedOn ? isoDay(p.closedOn) : null,
     dueDayAnchor: p.dueDayAnchor ?? null,
     commission: p.commission.isZero() ? null : p.commission.toJSON(),
+    // Solo las compras cuadradas con el extracto traen el campo.
+    ...(p.adjustment ? { adjustment: toAdjustmentRow(p.adjustment) } : {}),
   };
 }
 
@@ -349,6 +366,29 @@ function parseCommission(raw: unknown, who: string, version: number): Money | un
   return money(raw, who);
 }
 
+/** Desde esta versión una compra puede traer su ajuste con el extracto. */
+const ADJUSTMENT_SINCE = 7;
+
+/** Ajuste con el extracto de una compra; ausente o null es una compra sin ajuste. Lo demás lo valida la compra. */
+function parseAdjustment(raw: unknown, who: string, version: number): StatementAdjustment | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  if (version < ADJUSTMENT_SINCE || !isObj(raw)) throw invalidData(who);
+  const { afterSeq, remaining, dueDayAnchor } = raw;
+  if (typeof afterSeq !== 'number' || typeof remaining !== 'number') throw invalidData(who);
+  if (dueDayAnchor !== undefined && typeof dueDayAnchor !== 'number') throw invalidData(who);
+  return {
+    madeOn: cardDate(raw.madeOn, who),
+    afterSeq,
+    dueDate: cardDate(raw.dueDate, who),
+    capital: money(raw.capital, who),
+    interest: money(raw.interest, who),
+    balance: money(raw.balance, who),
+    remaining,
+    nextDueDate: cardDate(raw.nextDueDate, who),
+    ...(dueDayAnchor === undefined ? {} : { dueDayAnchor }),
+  };
+}
+
 function parsePurchase(raw: unknown, version: number): CardPurchase {
   if (!isObj(raw)) throw new Invalid(DAMAGED);
   const who = labelOf('purchase', raw.description);
@@ -367,7 +407,8 @@ function parsePurchase(raw: unknown, version: number): CardPurchase {
   const purchaseDate = cardDate(raw.purchaseDate, who);
   const firstDueDate = cardDate(raw.firstDueDate, who);
   const closedOn = raw.closedOn === null || raw.closedOn === undefined ? undefined : cardDate(raw.closedOn, who);
-  return checked(who, () =>
+  const adjustment = parseAdjustment(raw.adjustment, who, version);
+  const purchase = checked(who, () =>
     CardPurchase.create({
       id: purchaseId,
       cardId: id(raw.cardId),
@@ -382,8 +423,12 @@ function parsePurchase(raw: unknown, version: number): CardPurchase {
       commission,
       closedOn,
       dueDayAnchor: raw.dueDayAnchor === null || raw.dueDayAnchor === undefined ? undefined : (raw.dueDayAnchor as number),
+      adjustment,
     }),
   );
+  // Igual que al cuadrar en la app: cada monto cabe, pero la suma de lo que puede cobrar también tiene que caber.
+  if (!adjustmentFits(purchase)) throw invalidData(who);
+  return purchase;
 }
 
 function scopedId(v: unknown, who: string, max = MAX_CARD_ID): string {
@@ -498,6 +543,17 @@ function assertCardPayments(
   }
 }
 
+/** Una compra se cuadra con el último pago que tenía su tarjeta: ese pago tiene que estar en la copia (0 = ninguno). */
+function assertAdjustedAfterKnownPayments(purchases: readonly CardPurchase[], payments: readonly CardPayment[]): void {
+  const lastSeq = new Map<string, number>();
+  for (const p of payments) lastSeq.set(p.cardId, Math.max(lastSeq.get(p.cardId) ?? 0, p.seq));
+  for (const p of purchases) {
+    if (p.adjustment && p.adjustment.afterSeq > (lastSeq.get(p.cardId) ?? 0)) {
+      throw unusable(labelOf('purchase', p.description), 'se cuadró con un pago de la tarjeta que no está en la copia.');
+    }
+  }
+}
+
 function assertUniqueIds(items: readonly { id: string }[]): void {
   if (new Set(items.map((i) => i.id)).size !== items.length) {
     throw new Invalid('La copia tiene datos repetidos, así que no se puede usar.');
@@ -591,6 +647,7 @@ export function parseBackup(text: string): ParsedBackup {
       if (!knownCards.has(p.cardId)) throw unusable(labelOf('purchase', p.description), 'es de una tarjeta que no existe en la copia.');
     }
     assertCardPayments(cardPayments, creditCards, cardPurchases, known, new Set(transactions.map((t) => t.id)));
+    assertAdjustedAfterKnownPayments(cardPurchases, cardPayments);
 
     return {
       ok: true,

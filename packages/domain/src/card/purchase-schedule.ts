@@ -5,7 +5,8 @@ import { cutBefore, isBilled, nextPaymentDate } from './billing-cycle';
 import { lowerCapitals, shortenCapitals } from './capital-recalc';
 import { CardPayment, ExtraMode } from './card-payment';
 import { CardPurchase } from './card-purchase';
-import { buildInstallmentPlan, Installment, interestOn } from './installments';
+import { interestOn } from './installments';
+import { PlanInstallment, purchasePlan } from './statement-adjustment';
 
 /** Estado de una cuota calculado desde la compra y los pagos (eventos). */
 export interface ScheduledInstallment {
@@ -29,17 +30,34 @@ const time = (date: Date): number => startOfDayUTC(date).getTime();
  * Corte de cada cuota. Sin corte: la 1 la fecha de compra y la k el vencimiento de k − 1.
  * Con corte: el último corte antes del vencimiento, nunca antes del vencimiento anterior (ni de la compra),
  * para que pagar a tiempo siempre cuente en la cuota siguiente. Siempre queda antes del vencimiento propio.
+ * En una compra cuadrada, la primera cuota del saldo no corta antes de la fecha límite del extracto, y la cuota
+ * del extracto ya está facturada el día del ajuste (el dueño la copió de un extracto que ya salió).
  */
-function cutDates(purchase: CardPurchase, plan: readonly Installment[], cutDay?: number): Date[] {
+function cutDates(purchase: CardPurchase, plan: readonly PlanInstallment[], cutDay?: number): Date[] {
+  const adjustment = purchase.adjustment;
   return plan.map((inst, k) => {
-    const floor = k === 0 ? purchase.purchaseDate : plan[k - 1].dueDate;
-    let cut = floor;
-    if (cutDay !== undefined) {
-      const statement = cutBefore(inst.dueDate, cutDay);
-      if (statement.getTime() > floor.getTime()) cut = statement;
-    }
-    return cut.getTime() < inst.dueDate.getTime() ? cut : addDaysUTC(inst.dueDate, -1);
+    const floor = k > 0 ? plan[k - 1].dueDate : adjustment && !inst.fixedInterest ? adjustment.dueDate : purchase.purchaseDate;
+    const cut = cutOf(inst.dueDate, floor, cutDay);
+    if (!adjustment || !inst.fixedInterest) return cut;
+    const dayBefore = addDaysUTC(adjustment.madeOn, -1);
+    return dayBefore.getTime() < cut.getTime() ? dayBefore : cut;
   });
+}
+
+/** Corte de una cuota que vence en `dueDate`: el último corte antes de ella, no antes de `floor`, y siempre antes de vencer. */
+function cutOf(dueDate: Date, floor: Date, cutDay?: number): Date {
+  let cut = floor;
+  if (cutDay !== undefined) {
+    const statement = cutBefore(dueDate, cutDay);
+    if (statement.getTime() > floor.getTime()) cut = statement;
+  }
+  return cut.getTime() < dueDate.getTime() ? cut : addDaysUTC(dueDate, -1);
+}
+
+/** Corte y vencimiento de la cuota 1 original de la compra (sin ajuste): con ella se factura la comisión. */
+export function firstInstallmentBilling(purchase: CardPurchase, cutDay?: number): { cutDate: Date; dueDate: Date } {
+  const dueDate = purchase.firstDueDate;
+  return { cutDate: cutOf(dueDate, purchase.purchaseDate, cutDay), dueDate };
 }
 
 interface Row {
@@ -50,6 +68,8 @@ interface Row {
   capitalAdvanced: bigint;
   exists: boolean;
   touched: boolean;
+  /** Interés fijado por el extracto: no se recalcula. */
+  fixed: boolean;
 }
 
 function sortedBySeq(payments: readonly CardPayment[]): CardPayment[] {
@@ -104,12 +124,15 @@ export function computeSchedule(
   on?: Date,
   dueDay?: number,
 ): ScheduledInstallment[] {
-  const plan = buildInstallmentPlan(purchase);
+  const plan = purchasePlan(purchase);
   // Día de pago para decidir si una cuota ya estaba facturada al pagarla: el de la tarjeta; si no se da, el de la compra.
   const payDay = dueDay ?? purchase.dueDayAnchor ?? purchase.firstDueDate.getUTCDate();
   const currency = purchase.amount.currency;
-  const inherited = purchase.paidInstallments;
-  const own = sortedBySeq(payments).filter((p) => p.allocations.some((a) => a.kind !== 'FEE' && a.purchaseId === purchase.id));
+  const adjustment = purchase.adjustment;
+  // Cuadrada con el extracto: las cuotas heredadas y los pagos hasta `afterSeq` ya están en el extracto.
+  const inherited = adjustment ? 0 : purchase.paidInstallments;
+  const counted = adjustment ? payments.filter((p) => p.seq > adjustment.afterSeq) : payments;
+  const own = sortedBySeq(counted).filter((p) => p.allocations.some((a) => a.kind !== 'FEE' && a.purchaseId === purchase.id));
   assertDomain(!purchase.isClosed || own.length === 0, 'La compra está cerrada');
 
   const rows: Row[] = plan.map((inst) => {
@@ -122,14 +145,15 @@ export function computeSchedule(
       capitalAdvanced: 0n,
       exists: !purchase.isClosed || paid,
       touched: paid,
+      fixed: inst.fixedInterest,
     };
   });
 
   const cuts = cutDates(purchase, plan, purchase.isClosed ? undefined : cutDay);
-  const debt = purchase.amount.amount;
+  const debt = plan.reduce((a, i) => a + i.capital.amount, 0n);
   let capitalPaid = plan.slice(0, inherited).reduce((a, i) => a + i.capital.amount, 0n);
   let frozen = inherited;
-  const firstEvent = payments.reduce(
+  const firstEvent = counted.reduce(
     (min, p) => (p.cardId === purchase.cardId ? Math.min(min, time(p.paidOn)) : min),
     Number.POSITIVE_INFINITY,
   );
@@ -137,7 +161,7 @@ export function computeSchedule(
 
   const freeze = (k: number, final: boolean): void => {
     const row = rows[k];
-    if (!row.exists) return;
+    if (!row.exists || row.fixed) return;
     const cut = cuts[k].getTime();
     const earlier = rows.slice(0, k).filter((r) => r.exists);
     let assumed = 0n;

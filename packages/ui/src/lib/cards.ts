@@ -1,6 +1,8 @@
 import type { ActionResult } from './action-result';
 import { addMonthsISO, formatDueDate, formatMoneyCompact, parseAmountInput } from './format';
 import type {
+  AdjustmentInput,
+  AdjustmentPreviewResult,
   CardFeeKind,
   CardInput,
   CardPaymentInput,
@@ -39,6 +41,12 @@ export interface CardsApi {
   cardChangeImpact(cardId: string, input: CardInput): Promise<FeeImpact>;
   purchaseRemovalImpact(purchaseId: string): Promise<FeeImpact>;
   purchaseChangeImpact(purchaseId: string, input: PurchaseInput): Promise<FeeImpact>;
+  /** Cuadrar una compra con el extracto: antes y después sin escribir nada, guardar y quitar el ajuste. */
+  previewAdjustment(purchaseId: string, input: AdjustmentInput): Promise<AdjustmentPreviewResult>;
+  adjustPurchase(purchaseId: string, input: AdjustmentInput): Promise<ActionResult>;
+  removeAdjustment(purchaseId: string): Promise<ActionResult>;
+  /** Fecha límite del extracto que se cuadra hoy ('YYYY-MM-DD'), con el mismo «hoy» con que se guarda el ajuste. */
+  statementDueDate(dueDay: number): string;
   checkRate(text: string, basis: RateBasis): RateCheck;
   suggestFirstDueDate(card: Pick<CardView, 'dueDay' | 'cutDay'>, purchaseDate: string): string | null;
   /** Con `agreed`, calcula con lo que ya se pactó en esa compra y no con la tasa actual de la tarjeta. */
@@ -131,7 +139,7 @@ export function installmentsOf(choice: string, otherText: string): number | null
   return choice === 'Otro' ? wholeIn(otherText, 1, MAX_INSTALLMENTS) : wholeIn(choice, 1, MAX_INSTALLMENTS);
 }
 
-/** La comisión escrita, en pesos: 0 vale como «sin comisión»; null si el campo está vacío. */
+/** Pesos enteros escritos en un campo donde 0 es válido (p. ej. la comisión: «sin comisión»); null si está vacío. */
 function commissionOf(text: string): string | null {
   return /\d/.test(text) ? (parseAmountInput(text) ?? '0') : null;
 }
@@ -160,6 +168,38 @@ export function validatePurchaseForm(v: PurchaseFormValues): ValidationResult<Pu
   if (v.withoutInterest) value.withoutInterest = true;
   if (commission) value.commission = commission;
   return { ok: true, value };
+}
+
+/** Lo que se escribe para cuadrar una compra con el extracto. `dueDate` es la fecha límite que se muestra. */
+export interface AdjustmentFormValues {
+  capitalText: string;
+  interestText: string;
+  balanceText: string;
+  remainingText: string;
+  nextDueDate: string;
+  dueDate: string;
+}
+
+export function validateAdjustmentForm(v: AdjustmentFormValues): ValidationResult<AdjustmentInput> {
+  const errors: FieldErrors = {};
+  // Aquí el 0 es una respuesta válida: «el extracto no cobra capital» no es lo mismo que dejar el campo vacío.
+  const capital = commissionOf(v.capitalText);
+  if (capital === null) errors.capital = 'Escribe el capital que cobra el extracto (0 si no cobra).';
+  const interest = commissionOf(v.interestText);
+  if (interest === null) errors.interest = 'Escribe los intereses que cobra el extracto (0 si no cobra).';
+  const balance = commissionOf(v.balanceText);
+  if (balance === null) errors.balance = 'Escribe el saldo que queda (0 si no queda).';
+  let remaining: number | null = null;
+  if (balance === '0') {
+    remaining = v.remainingText.trim() === '' ? 0 : wholeIn(v.remainingText, 0, 0);
+    if (remaining === null) errors.remaining = 'Si no queda saldo, no quedan cuotas: escribe 0.';
+  } else if (balance !== null) {
+    remaining = wholeIn(v.remainingText, 1, MAX_INSTALLMENTS);
+    if (remaining === null) errors.remaining = 'Las cuotas que faltan van de 1 a 72.';
+  }
+  if (!v.nextDueDate || v.nextDueDate <= v.dueDate) errors.nextDueDate = 'La siguiente cuota va después de la fecha límite.';
+  if (Object.keys(errors).length > 0 || capital === null || interest === null || balance === null || remaining === null) return { ok: false, errors };
+  return { ok: true, value: { capital, interest, balance, remaining, nextDueDate: v.nextDueDate } };
 }
 
 /** El aviso antes de confirmar un cambio que afecta cuotas de manejo sin pagar; null si no afecta ninguna. */

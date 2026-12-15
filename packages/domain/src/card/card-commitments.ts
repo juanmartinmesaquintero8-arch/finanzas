@@ -5,7 +5,7 @@ import { CardPurchase } from './card-purchase';
 import { cycleMonthIndex, feeDueDate, monthIndexOf } from './billing-cycle';
 import { commissionOwed } from './commission';
 import { CreditCard, YearMonth } from './credit-card';
-import { buildInstallmentPlan } from './installments';
+import { installmentLabel, purchasePlan } from './statement-adjustment';
 
 export interface CardFeeDue {
   cardId: string;
@@ -111,12 +111,15 @@ export function cardCommitments(
 
   for (const purchase of purchases) {
     const card = cardsById.get(purchase.cardId);
-    if (!card || purchase.isClosed || purchase.paidInstallments >= purchase.installments) continue;
+    // Una compra cuadrada sale del ajuste: sus cuotas heredadas pagadas ya no cuentan.
+    const paid = purchase.adjustment ? 0 : purchase.paidInstallments;
+    const plan = purchasePlan(purchase);
+    if (!card || purchase.isClosed || paid >= plan.length) continue;
     const commission = commissionCommitment(purchase, card, commissionOwed(purchase, []), clamp, toTime);
     if (commission) out.push(commission);
-    for (const inst of buildInstallmentPlan(purchase)) {
-      if (inst.number <= purchase.paidInstallments || inst.dueDate.getTime() > toTime || inst.total.isZero()) continue;
-      const base = { scheduledExpenseId: purchase.id, kind: 'CARD_INSTALLMENT', description: `${purchase.description} (cuota ${inst.number}/${purchase.installments})`, accountId: card.paymentAccountId, amount: inst.total } as const;
+    for (const inst of plan) {
+      if (inst.number <= paid || inst.dueDate.getTime() > toTime || inst.total.isZero()) continue;
+      const base = { scheduledExpenseId: purchase.id, kind: 'CARD_INSTALLMENT', description: `${purchase.description} (${installmentLabel(purchase, inst.number, plan.length)})`, accountId: card.paymentAccountId, amount: inst.total } as const;
       out.push(cardLine(base, card.id, 'INSTALLMENT', inst.dueDate, clamp(inst.dueDate), inst.interest));
     }
   }

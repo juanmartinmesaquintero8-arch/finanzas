@@ -68,7 +68,7 @@ const who = `${prefix}un pago de la tarjeta «Visa»`;
 
 describe('copia v5: pagos de tarjeta', () => {
   it('la versión actual es la 6 y una copia v5 válida trae los pagos', () => {
-    expect(BACKUP_VERSION).toBe(6);
+    expect(BACKUP_VERSION).toBe(7);
     const parsed = parseBackup(file());
     if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.summary.cardPayments).toBe(1);

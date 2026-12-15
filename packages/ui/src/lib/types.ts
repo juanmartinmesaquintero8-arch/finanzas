@@ -212,8 +212,12 @@ export interface PurchaseView {
   /** Cuotas con su capital ya pagado (las anteriores a `next`) y cuotas que tiene hoy (un pago de la versión anterior pudo reducirlas). */
   paidCount: number;
   installmentCount: number;
-  /** Ya recibió algún pago o está liquidada: solo se pueden cambiar la descripción y la categoría. */
+  /** Ya recibió algún pago, está liquidada o cuadrada con el extracto: solo se pueden cambiar la descripción y la categoría. */
   locked: boolean;
+  /** Día en que se cuadró con el extracto ('YYYY-MM-DD'); null si sus cuotas salen del monto original. */
+  adjustedOn: string | null;
+  /** Por qué no se puede volver a cuadrar ni quitar el ajuste (pagos posteriores que tocaron la compra); null si se puede. */
+  adjustmentLock: string | null;
 }
 
 export interface PendingFeeView {
@@ -269,7 +273,39 @@ export interface CardView {
   payable: boolean;
   /** Extracto de la próxima fecha de pago; null cuando no hay nada que pagar (`payable` es false). */
   statement: CardStatementView | null;
+  /** Próxima fecha de pago desde hoy ('YYYY-MM-DD'): la fecha límite del extracto con que se cuadra una compra. */
+  nextDueDate: string;
 }
+
+/** Lo que se copia del extracto para cuadrar una compra. Montos en pesos enteros, como texto. */
+export interface AdjustmentInput {
+  /** Capital que cobra este extracto. */
+  capital: string;
+  /** Intereses que cobra este extracto. */
+  interest: string;
+  /** Saldo que queda después. */
+  balance: string;
+  /** Cuotas que faltan: de 1 a 72 si hay saldo; 0 si no. */
+  remaining: number;
+  /** Fecha de la siguiente cuota ('YYYY-MM-DD'), después de la fecha límite. */
+  nextDueDate: string;
+}
+
+/** Lo que una compra suma hoy al pago mínimo y a la deuda (capital pendiente). */
+export interface AdjustmentFigures {
+  minimum: string;
+  debt: string;
+}
+
+/** Antes y después de cuadrar una compra, para confirmar. */
+export interface AdjustmentPreview {
+  /** Fecha límite del extracto ('YYYY-MM-DD'). */
+  dueDate: string;
+  before: AdjustmentFigures;
+  after: AdjustmentFigures;
+}
+
+export type AdjustmentPreviewResult = { ok: true; preview: AdjustmentPreview } | { ok: false; error: string };
 
 /** Qué cuotas de manejo sin pagar desaparecen o cambian si se hace un cambio. */
 export interface FeeImpact {
