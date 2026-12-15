@@ -28,7 +28,7 @@ function api(over: Partial<CardsApi> = {}): CardsApi {
   return {
     createCard: ok(), updateCard: ok(), removeCard: ok(), addPurchase: ok(), updatePurchase: ok(), removePurchase: ok(), undoLastPayment: ok(), undoLastFee: ok(),
     paymentShortcuts: vi.fn().mockResolvedValue({ ok: true, thisMonth: '0', max: '0' }), previewCardPayment: vi.fn().mockResolvedValue({ ok: false, error: 'sin desglose' }), payCard: ok(), undoLastCardPayment: ok(),
-    previewAdjustment: vi.fn().mockResolvedValue({ ok: true, preview }), adjustPurchase: ok(), removeAdjustment: ok(),
+    previewAdjustment: vi.fn().mockResolvedValue({ ok: true, preview }), adjustPurchase: ok(), removeAdjustment: ok(), statementDueDate: vi.fn(() => '2026-12-18'),
     checkRate: vi.fn(() => ({})), suggestFirstDueDate: vi.fn(() => null), previewPurchase: vi.fn(),
     cardChangeImpact: vi.fn().mockResolvedValue(none), purchaseRemovalImpact: vi.fn().mockResolvedValue(none), purchaseChangeImpact: vi.fn().mockResolvedValue(none),
     ...over,
@@ -98,6 +98,17 @@ describe('cuadrar una compra desde la lista', () => {
     await user.click(within(confirm).getByRole('button', { name: 'Sí, cuadrar la compra' }));
     expect(calls.adjustPurchase).toHaveBeenCalledWith('p1', input);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Agregar compra en Visa' })).toBeInTheDocument());
+  });
+
+  it('la fecha límite del formulario la da el servicio al abrirlo, aunque la lista se haya cargado ayer', async () => {
+    const user = userEvent.setup();
+    const calls = api({ statementDueDate: vi.fn(() => '2027-01-18') });
+    render(<CardsScreen cards={[card({ nextDueDate: '2026-12-18' })]} accounts={accounts} today={TODAY} api={calls} />);
+    await user.click(screen.getByRole('button', { name: 'Cuadrar con el extracto: Avance' }));
+    const form = await screen.findByRole('form', { name: 'Cuadrar Avance con el extracto' });
+    expect(calls.statementDueDate).toHaveBeenCalledWith(18);
+    expect(within(form).getByText('Fecha límite del extracto: 18 ene 2027')).toBeInTheDocument();
+    expect(within(form).getByLabelText('Fecha de la siguiente cuota')).toHaveValue('2027-02-18');
   });
 
   it('si el servicio no puede calcular, lo dice en el formulario y no confirma nada', async () => {

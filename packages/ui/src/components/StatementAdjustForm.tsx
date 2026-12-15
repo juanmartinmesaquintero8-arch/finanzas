@@ -31,7 +31,8 @@ interface Props {
  * se ve qué cambia en el pago mínimo y en la deuda, y solo entonces se guarda. No mueve plata.
  */
 export function StatementAdjustForm({ card, purchase, today, api, onDone, onCancel }: Props) {
-  const dueDate = card.nextDueDate;
+  // Del servicio, al abrir: es la misma fecha límite con que se guardará, aunque la lista se haya cargado ayer.
+  const [dueDate] = useState(() => api.statementDueDate(card.dueDay));
   const [capitalText, setCapitalText] = useState('');
   const [interestText, setInterestText] = useState('');
   const [balanceText, setBalanceText] = useState('');

@@ -873,6 +873,11 @@ export class CardService {
     return changes;
   }
 
+  /** Fecha límite del extracto que se cuadraría hoy: la próxima fecha de pago, con el mismo «hoy» que usa `adjustPurchase`. */
+  statementDueDate(dueDay: number): string {
+    return isoDay(nextPaymentDate(this.today(), dueDay));
+  }
+
   /** Antes y después de cuadrar una compra con el extracto, al día de hoy. No escribe nada. */
   async previewAdjustment(purchaseId: string, input: AdjustmentInput): Promise<AdjustmentPreviewResult> {
     try {

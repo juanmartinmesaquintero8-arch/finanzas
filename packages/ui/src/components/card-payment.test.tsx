@@ -124,7 +124,7 @@ function api(over: Partial<CardsApi> = {}): CardsApi {
     cardChangeImpact: vi.fn().mockResolvedValue(none),
     purchaseRemovalImpact: vi.fn().mockResolvedValue(none),
     purchaseChangeImpact: vi.fn().mockResolvedValue(none),
-    previewAdjustment: vi.fn().mockResolvedValue({ ok: false, error: 'sin cálculo' }), adjustPurchase: ok(), removeAdjustment: ok(),
+    previewAdjustment: vi.fn().mockResolvedValue({ ok: false, error: 'sin cálculo' }), adjustPurchase: ok(), removeAdjustment: ok(), statementDueDate: vi.fn(() => '2026-11-15'),
     checkRate: vi.fn(() => ({})),
     suggestFirstDueDate: vi.fn(() => '2026-12-15'),
     previewPurchase: vi.fn(() => ({ ok: false as const, error: 'no' })),

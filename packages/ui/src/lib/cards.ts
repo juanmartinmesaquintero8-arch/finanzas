@@ -45,6 +45,8 @@ export interface CardsApi {
   previewAdjustment(purchaseId: string, input: AdjustmentInput): Promise<AdjustmentPreviewResult>;
   adjustPurchase(purchaseId: string, input: AdjustmentInput): Promise<ActionResult>;
   removeAdjustment(purchaseId: string): Promise<ActionResult>;
+  /** Fecha límite del extracto que se cuadra hoy ('YYYY-MM-DD'), con el mismo «hoy» con que se guarda el ajuste. */
+  statementDueDate(dueDay: number): string;
   checkRate(text: string, basis: RateBasis): RateCheck;
   suggestFirstDueDate(card: Pick<CardView, 'dueDay' | 'cutDay'>, purchaseDate: string): string | null;
   /** Con `agreed`, calcula con lo que ya se pactó en esa compra y no con la tasa actual de la tarjeta. */

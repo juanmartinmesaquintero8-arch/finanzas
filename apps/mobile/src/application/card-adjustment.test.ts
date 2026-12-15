@@ -112,6 +112,16 @@ describe('cuadrar una compra con el extracto', () => {
     expect((await card()).purchases[0]).toMatchObject({ installmentCount: 4 });
   });
 
+  it('la fecha límite que muestra el formulario es la misma con que se guarda el ajuste, la de hoy', async () => {
+    const { purchaseId } = await setup();
+    at('2026-09-18');
+    expect(s.cards.statementDueDate(18)).toBe('2026-09-18');
+    at('2026-09-19');
+    expect(s.cards.statementDueDate(18)).toBe('2026-10-18');
+    await s.cards.adjustPurchase(purchaseId, { ...STATEMENT, nextDueDate: '2026-11-18' });
+    expect((await db.get('cardPurchases', purchaseId))!.adjustment!.dueDate).toBe('2026-10-18T00:00:00.000Z');
+  });
+
   it('el antes y el después muestran lo que la compra suma al mínimo y a la deuda, sin escribir nada', async () => {
     const { cardId, purchaseId } = await setup();
     await payMinimum(cardId, 'p1', '2026-08-18');

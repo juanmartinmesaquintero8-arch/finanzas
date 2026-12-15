@@ -95,7 +95,7 @@ function api(over: Partial<CardsApi> = {}): CardsApi {
     cardChangeImpact: vi.fn().mockResolvedValue({ lostCount: 0, lostAmount: '0', changedCount: 0 }),
     purchaseRemovalImpact: vi.fn().mockResolvedValue({ lostCount: 0, lostAmount: '0', changedCount: 0 }),
     purchaseChangeImpact: vi.fn().mockResolvedValue({ lostCount: 0, lostAmount: '0', changedCount: 0 }),
-    previewAdjustment: vi.fn().mockResolvedValue({ ok: false, error: 'sin cálculo' }), adjustPurchase: ok(), removeAdjustment: ok(),
+    previewAdjustment: vi.fn().mockResolvedValue({ ok: false, error: 'sin cálculo' }), adjustPurchase: ok(), removeAdjustment: ok(), statementDueDate: vi.fn(() => '2026-11-15'),
     checkRate: vi.fn((text: string) => (text === '5' ? { warning: true } : text === '11' ? { error: 'La tasa M.V. no puede superar 10 %' } : {})),
     suggestFirstDueDate: vi.fn((_card: { dueDay: number }, date: string) => (date ? '2026-12-15' : null)),
     previewPurchase: vi.fn(() => ({ ok: true as const, preview: preview12 })),
