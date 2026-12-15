@@ -81,6 +81,7 @@ export class SummaryService {
     const extraCommitments = cardCommitmentsWithPayments(cards, purchases, cardPayments, from, to);
     const projection = this.engine.project({ snapshot, scheduledExpenses: scheduled, scheduledIncomes: incomes, extraCommitments, from: startOfDayUTC(from), to });
     const names = new Map(accounts.map((a) => [a.id, a.name]));
+    const cardNames = new Map(cards.map((c) => [c.id, c.name]));
     return {
       from: isoDay(projection.from),
       to: isoDay(projection.to),
@@ -94,6 +95,16 @@ export class SummaryService {
         accountId: c.accountId,
         date: isoDay(c.date),
         amount: c.amount.toJSON(),
+        // Para juntar en Inicio lo de cada tarjeta por fecha; los gastos programados no lo llevan.
+        ...(c.card && {
+          card: {
+            cardId: c.card.cardId,
+            cardName: cardNames.get(c.card.cardId) ?? '',
+            part: c.card.part,
+            hasInterest: c.card.interest.isPositive(),
+            overdue: c.card.overdue,
+          },
+        }),
       })),
       accounts: projection.accounts.map((a) => ({
         accountId: a.accountId,
