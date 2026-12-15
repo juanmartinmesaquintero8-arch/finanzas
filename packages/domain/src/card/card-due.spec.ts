@@ -289,6 +289,18 @@ describe('comisión en lo debido y el pago total (tarjeta nu)', () => {
     ]);
   });
 
+  it('lo que vence justo en `from` no está vencido', () => {
+    const out = cardCommitmentsWithPayments([card({ fee: { kind: 'FIXED_MONTHLY', amount: cop(26_000) } })], [make({ commission: cop(5_000) })], [], d('2026-02-15'), d('2026-02-15'));
+    expect(out.map((c) => c.card?.part)).toEqual(['COMMISSION', 'INSTALLMENT', 'FEE']);
+    expect(out.map((c) => [c.date.toISOString().slice(0, 10), c.card?.overdue])).toEqual(out.map(() => ['2026-02-15', false]));
+  });
+
+  it('la comisión vencida queda en `from` y se marca vencida', () => {
+    const cs = cardCommitmentsWithPayments([nu()], [avance()], [], d('2026-12-20'), d('2026-12-31'));
+    const commission = cs.find((c) => c.card?.part === 'COMMISSION')!;
+    expect([commission.date, commission.amount.amount, commission.card?.overdue]).toEqual([d('2026-12-20'), 5_000n, true]);
+  });
+
   it('la comisión se marca como comisión, sin interés', () => {
     const cs = cardCommitmentsWithPayments([nu()], [avance()], [], d('2026-11-10'), d('2026-12-31'));
     expect(cs.map((c) => [c.card?.part, c.card?.interest.amount, c.card?.overdue])).toEqual([
