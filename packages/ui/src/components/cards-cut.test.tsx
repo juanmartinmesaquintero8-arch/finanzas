@@ -31,6 +31,7 @@ const card = (over: Partial<CardView> = {}): CardView => ({
   overdue: '0',
   lastCardPayment: null,
   payable: false,
+  nextDueDate: '2026-11-15',
   statement: null,
   ...over,
 });
@@ -50,6 +51,7 @@ function api(over: Partial<CardsApi> = {}): CardsApi {
     cardChangeImpact: vi.fn().mockResolvedValue(NONE),
     purchaseRemovalImpact: vi.fn().mockResolvedValue(NONE),
     purchaseChangeImpact: vi.fn().mockResolvedValue(NONE),
+    previewAdjustment: vi.fn().mockResolvedValue({ ok: false, error: 'sin cálculo' }), adjustPurchase: ok(), removeAdjustment: ok(),
     checkRate: vi.fn(() => ({})),
     suggestFirstDueDate: vi.fn(() => '2026-12-15'),
     previewPurchase: vi.fn(),

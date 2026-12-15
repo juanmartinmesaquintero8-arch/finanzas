@@ -41,6 +41,7 @@ const card = (over: Partial<CardView> = {}): CardView => ({
   overdue: '0',
   lastCardPayment: null,
   payable: true,
+  nextDueDate: '2026-11-15',
   statement: statement(),
   ...over,
 });

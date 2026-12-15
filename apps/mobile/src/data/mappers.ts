@@ -15,10 +15,11 @@ import {
   type CardPayment,
   type CardFee,
   type Frequency,
+  type StatementAdjustment,
   type Transaction,
 } from '@finanzas/domain';
 import { parseDay } from '@/application/support';
-import type { StoredAccount, StoredAllocation, StoredCardPayment, StoredCardPurchase, StoredCreditCard, StoredScheduledExpense, StoredScheduledIncome, StoredTransaction } from './database';
+import type { StoredAccount, StoredAdjustment, StoredAllocation, StoredCardPayment, StoredCardPurchase, StoredCreditCard, StoredScheduledExpense, StoredScheduledIncome, StoredTransaction } from './database';
 
 /** Separador de la clave compuesta `cuenta|fecha`. */
 const KEY_SEP = '|';
@@ -170,6 +171,33 @@ export function toCreditCard(row: StoredCreditCard): CreditCard {
   });
 }
 
+export function toStoredAdjustment(a: StatementAdjustment): StoredAdjustment {
+  return {
+    madeOn: a.madeOn.toISOString(),
+    afterSeq: a.afterSeq,
+    dueDate: a.dueDate.toISOString(),
+    capital: a.capital.amount.toString(),
+    interest: a.interest.amount.toString(),
+    balance: a.balance.amount.toString(),
+    remaining: a.remaining,
+    nextDueDate: a.nextDueDate.toISOString(),
+  };
+}
+
+function toAdjustment(a: StoredAdjustment, currency: string): StatementAdjustment {
+  const money = (v: string) => Money.of(BigInt(v), currency);
+  return {
+    madeOn: parseDay(a.madeOn),
+    afterSeq: a.afterSeq,
+    dueDate: parseDay(a.dueDate),
+    capital: money(a.capital),
+    interest: money(a.interest),
+    balance: money(a.balance),
+    remaining: a.remaining,
+    nextDueDate: parseDay(a.nextDueDate),
+  };
+}
+
 export function toStoredCardPurchase(p: CardPurchase): StoredCardPurchase {
   return {
     id: p.id,
@@ -186,6 +214,7 @@ export function toStoredCardPurchase(p: CardPurchase): StoredCardPurchase {
     closedOn: p.closedOn?.toISOString() ?? null,
     dueDayAnchor: p.dueDayAnchor ?? null,
     commission: p.commission.isZero() ? null : p.commission.amount.toString(),
+    ...(p.adjustment ? { adjustment: toStoredAdjustment(p.adjustment) } : {}),
   };
 }
 
@@ -204,6 +233,7 @@ export function toCardPurchase(row: StoredCardPurchase): CardPurchase {
     closedOn: row.closedOn ? parseDay(row.closedOn) : undefined,
     dueDayAnchor: row.dueDayAnchor ?? undefined,
     commission: row.commission ? Money.of(BigInt(row.commission), row.currency) : undefined,
+    adjustment: row.adjustment ? toAdjustment(row.adjustment, row.currency) : undefined,
   });
 }
 

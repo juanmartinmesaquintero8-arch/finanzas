@@ -24,11 +24,11 @@ const next = (number: number, dueDate: string) => ({ number, dueDate, capital: '
 
 const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
   id: 'p1', cardId: 'c1', description: 'Nevera', category: 'Hogar', amount: '1200000', installments: 12, paidInstallments: 0, purchaseDate: '2026-08-02', firstDueDate: '2026-09-15',
-  monthlyRatePpm: 20000, closedOn: null, dueDayAnchor: 15, paidCount: 0, installmentCount: 12, commission: '0', commissionOwed: '0', interestOwed: '0', interestOverdue: '0', locked: false, next: next(1, '2026-12-15'), ...over,
+  monthlyRatePpm: 20000, closedOn: null, dueDayAnchor: 15, paidCount: 0, installmentCount: 12, commission: '0', commissionOwed: '0', interestOwed: '0', interestOverdue: '0', locked: false, adjustedOn: null, next: next(1, '2026-12-15'), ...over,
 });
 const card = (over: Partial<CardView> = {}): CardView => ({
   id: 'c1', name: 'Visa', dueDay: 15, cutDay: 5, paymentAccountId: 'bc', feeKind: 'FIXED_MONTHLY', feeAmount: '18000', rateBasis: 'MV', rateText: '2', monthlyRatePpm: 20000, chargesInterest: true, debt: '900000',
-  purchases: [purchase()], pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }], lastPaidFeeMonth: null, overdue: '0', lastCardPayment: null, payable: true,
+  purchases: [purchase()], pendingFees: [{ month: '2026-11', dueDate: '2026-12-15', amount: '18000' }], lastPaidFeeMonth: null, overdue: '0', lastCardPayment: null, payable: true, nextDueDate: '2026-11-15',
   statement: { dueDate: '2026-11-15', period: { from: '2026-10-06', to: '2026-11-05', closed: true }, installments: '0', interest: '0', fees: '0', commissions: '0', advance: '0', minimumPayment: '0', totalPayment: '900000' }, ...over,
 });
 
@@ -37,6 +37,7 @@ function api(over: Partial<CardsApi> = {}): CardsApi {
   return {
     createCard: ok(), updateCard: ok(), removeCard: ok(), addPurchase: ok(), updatePurchase: ok(), removePurchase: ok(), undoLastPayment: ok(), undoLastFee: ok(),
     paymentShortcuts: vi.fn().mockResolvedValue({ ok: true, thisMonth: '0', max: '0' }), previewCardPayment: vi.fn().mockResolvedValue({ ok: false, error: 'sin desglose' }), payCard: ok(), undoLastCardPayment: ok(),
+    previewAdjustment: vi.fn().mockResolvedValue({ ok: false, error: 'sin cálculo' }), adjustPurchase: ok(), removeAdjustment: ok(),
     checkRate: vi.fn(() => ({})),
     suggestFirstDueDate: vi.fn(() => '2026-12-15'),
     previewPurchase: vi.fn(() => ({ ok: true as const, preview })),

@@ -10,3 +10,4 @@ export * from './card-due';
 export * from './payment-allocation';
 export { commissionOwed } from './commission';
 export { cardStatement, type CardStatement } from './card-statement';
+export type { StatementAdjustment } from './statement-adjustment';

@@ -1,6 +1,8 @@
 import type { ActionResult } from './action-result';
 import { addMonthsISO, formatDueDate, formatMoneyCompact, parseAmountInput } from './format';
 import type {
+  AdjustmentInput,
+  AdjustmentPreviewResult,
   CardFeeKind,
   CardInput,
   CardPaymentInput,
@@ -39,6 +41,10 @@ export interface CardsApi {
   cardChangeImpact(cardId: string, input: CardInput): Promise<FeeImpact>;
   purchaseRemovalImpact(purchaseId: string): Promise<FeeImpact>;
   purchaseChangeImpact(purchaseId: string, input: PurchaseInput): Promise<FeeImpact>;
+  /** Cuadrar una compra con el extracto: antes y después sin escribir nada, guardar y quitar el ajuste. */
+  previewAdjustment(purchaseId: string, input: AdjustmentInput): Promise<AdjustmentPreviewResult>;
+  adjustPurchase(purchaseId: string, input: AdjustmentInput): Promise<ActionResult>;
+  removeAdjustment(purchaseId: string): Promise<ActionResult>;
   checkRate(text: string, basis: RateBasis): RateCheck;
   suggestFirstDueDate(card: Pick<CardView, 'dueDay' | 'cutDay'>, purchaseDate: string): string | null;
   /** Con `agreed`, calcula con lo que ya se pactó en esa compra y no con la tasa actual de la tarjeta. */
