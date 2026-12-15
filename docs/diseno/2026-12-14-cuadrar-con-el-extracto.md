@@ -81,7 +81,9 @@ La comisión de la compra no se toca, porque ya tiene su propio campo.
 - La compra muestra una línea pequeña: «Cuadrada con el extracto el 14 dic».
 
 ### 4.3 Cambiar o quitar el ajuste
-- Volver a cuadrar reemplaza el ajuste anterior.
+- Volver a cuadrar reemplaza el ajuste anterior. Igual que quitarlo, solo se puede si ningún pago posterior al
+  ajuste tocó la compra: esos pagos se repartieron con las cuotas del ajuste y otro plan no los entendería. La fila
+  lo avisa antes (qué deshacer y desde qué fecha) y no muestra los botones mientras tanto.
 - **Quitar el ajuste** devuelve la compra a como estaba. Solo se puede si no hay pagos de la tarjeta después del
   ajuste que hayan tocado esa compra; si los hay, se explica cuáles deshacer primero.
 - "Deshacer último pago de la tarjeta" no puede deshacer un pago anterior al ajuste que tocó esa compra, porque
