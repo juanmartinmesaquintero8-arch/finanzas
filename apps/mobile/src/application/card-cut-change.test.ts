@@ -117,6 +117,19 @@ describe('cambiar el día de corte de una tarjeta con pagos', () => {
     expect(earlier.preview.feeImpact.newCount).toBeUndefined();
   });
 
+  it('la primera cuota sugerida usa el corte que regía en la fecha de la compra, igual que las cuotas', async () => {
+    await cardWithPayments();
+    expect(await s.cards.updateCard(cardId, cardInput({ cutDay: 28 }))).toEqual({ ok: true });
+    const view = await card();
+    // Compra del 30 de noviembre: entra en el corte viejo del 1 de diciembre, que se paga el 15 de diciembre.
+    expect(s.cards.suggestFirstDueDate(view, '2026-11-30')).toBe('2026-12-15');
+    expect(s.cards.suggestFirstDueDate(view, '2026-12-20')).toBe('2027-01-15');
+    expect(s.cards.suggestFirstDueDate(view, '2026-12-29')).toBe('2027-02-15');
+    // Y aceptar la sugerencia la guarda como sugerida (sigue el día de pago de la tarjeta).
+    await s.cards.addPurchase({ cardId, description: 'Audífonos', amount: '90000', installments: 1, purchaseDate: '2026-11-30', firstDueDate: '2026-12-15' });
+    expect((await card()).purchases.find((p) => p.description === 'Audífonos')?.dueDayAnchor).toBe(15);
+  });
+
   it('sin cambio de corte, o sin pagos, no hay nada que confirmar aquí', async () => {
     expect(await s.cards.createCard(cardInput())).toEqual({ ok: true });
     cardId = (await s.cards.list())[0]!.id;

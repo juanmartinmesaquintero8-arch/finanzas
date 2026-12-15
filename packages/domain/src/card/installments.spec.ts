@@ -1,6 +1,7 @@
+import { cutSchedule } from './cut-schedule';
 import { Money } from '../money/money';
 import { CardPurchase, CardPurchaseProps } from './card-purchase';
-import { buildInstallmentPlan, cardDebt, defaultFirstDueDate, planSummary, settleOffer } from './installments';
+import { buildInstallmentPlan, cardDebt, defaultFirstDueDate, firstDueDateFor, planSummary, settleOffer } from './installments';
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
 const iso = (xs: { dueDate: Date }[]) => xs.map((x) => x.dueDate.toISOString().slice(0, 10));
@@ -225,5 +226,15 @@ describe('cardDebt', () => {
     const paid = make({ id: 'p4', paidInstallments: 12 });
     expect(cardDebt([closed, paid]).amount).toBe(0n);
     expect(cardDebt([]).amount).toBe(0n);
+  });
+});
+
+describe('firstDueDateFor con la regla del corte (historial)', () => {
+  it('una compra de antes del cambio entra en el extracto que cortó con el día viejo', () => {
+    // Corte 1 hasta el 15 de diciembre; desde el 16, corte 28. Paga el 15.
+    const rule = cutSchedule(28, [{ until: new Date(Date.UTC(2026, 11, 15)), cutDay: 1 }], 15);
+    expect(firstDueDateFor(new Date(Date.UTC(2026, 10, 30)), 15, rule)).toEqual(new Date(Date.UTC(2026, 11, 15)));
+    expect(firstDueDateFor(new Date(Date.UTC(2026, 11, 2)), 15, rule)).toEqual(new Date(Date.UTC(2027, 0, 15)));
+    expect(firstDueDateFor(new Date(Date.UTC(2026, 11, 29)), 15, rule)).toEqual(new Date(Date.UTC(2027, 1, 15)));
   });
 });

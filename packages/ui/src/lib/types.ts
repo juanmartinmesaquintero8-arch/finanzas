@@ -230,6 +230,8 @@ export interface CardView {
   dueDay: number;
   /** Día en que el banco cierra el extracto; null si aún no se ha dicho. */
   cutDay: number | null;
+  /** Días de corte anteriores, si cambió con pagos: el de cada tramo rigió hasta `until` ('YYYY-MM-DD'). */
+  cutHistory?: { until: string; cutDay: number }[];
   paymentAccountId: string;
   feeKind: CardFeeKind;
   feeAmount: string | null;

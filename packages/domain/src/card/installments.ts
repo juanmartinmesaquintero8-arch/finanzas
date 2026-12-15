@@ -1,7 +1,8 @@
 import { Money } from '../money/money';
 import { daysInMonthUTC } from '../shared/date';
 import { CardPurchase } from './card-purchase';
-import { cutOnOrAfter, dateInMonth, dueAfter } from './billing-cycle';
+import { dateInMonth, dueAfter } from './billing-cycle';
+import { cutRuleOf, type CutInput } from './cut-schedule';
 
 export interface Installment {
   number: number;
@@ -39,9 +40,9 @@ export function defaultFirstDueDate(purchaseDate: Date, dueDay: number): Date {
  * Con corte: la compra entra en el primer corte en su fecha o después (el mismo día del corte cuenta)
  * y vence el primer día de pago estrictamente posterior a ese corte.
  */
-export function firstDueDateFor(purchaseDate: Date, dueDay: number, cutDay?: number): Date {
+export function firstDueDateFor(purchaseDate: Date, dueDay: number, cutDay?: CutInput): Date {
   if (cutDay === undefined) return defaultFirstDueDate(purchaseDate, dueDay);
-  return dueAfter(cutOnOrAfter(purchaseDate, cutDay), dueDay);
+  return dueAfter(cutRuleOf(cutDay).cutOnOrAfter(purchaseDate), dueDay);
 }
 
 /** Interés de un mes sobre un saldo: round_half_up(saldo · ppm / 10^6). */
