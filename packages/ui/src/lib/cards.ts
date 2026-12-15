@@ -286,27 +286,37 @@ function inWords(parts: readonly string[]): string {
   return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}`;
 }
 
+/** La fecha de un pago: «18 ene» si es el próximo 18 de enero; de ahí en adelante, o si ya pasó, con el año si no es el de hoy. */
+function paymentDate(date: string, today: string): string {
+  const isNext = date >= today && date < addMonthsISO(today, 12);
+  return formatDueDate(date, isNext ? date : today);
+}
+
 /**
- * La línea de una compra en el desglose, solo con las partes que recibe. Si sigue debiendo, su adelanto no se repite
- * aquí: va en `advanceLine`, y así lo que se lee suma el pago. null si la compra solo recibe adelanto y sigue debiendo.
+ * La línea de una compra en el desglose, solo con las partes que recibe: lo que se debía (capital, intereses,
+ * comisión), lo que va al pago siguiente y lo que baja sus cuotas siguientes, con cuántas quedan y de cuánto.
+ * Lo que se lee suma lo que recibe la compra. null si no recibe nada.
  */
-export function purchaseSplit(p: CardPaymentPreview['purchases'][number]): { label: string; text: string } | null {
+export function purchaseSplit(p: CardPaymentPreview['purchases'][number], today: string): { label: string; text: string } | null {
   const parts = [
     { amount: p.capital, of: 'de capital' },
     { amount: p.interest, of: 'de intereses' },
     { amount: p.commission, of: 'de comisión' },
   ].filter((part) => BigInt(part.amount) > 0n);
-  if (parts.length === 0) return null;
-  const split = inWords(parts.map((part) => `${money(part.amount)} ${part.of}`));
-  return { label: `${p.description}:`, text: p.paidOff ? `${split}. ${p.description} queda pagada.` : split };
-}
-
-/** El adelanto de las compras que siguen debiendo, en una línea; null si no hay. */
-export function advanceLine(p: CardPaymentPreview, today: string): string | null {
+  const sentences: string[] = [];
+  if (parts.length > 0) sentences.push(inWords(parts.map((part) => `${money(part.amount)} ${part.of}`)));
   const first = p.advanceDueDates[0];
-  if (BigInt(p.advance) <= 0n || first === undefined) return null;
-  // «18 ene» basta si es el próximo 18 de enero; de ahí en adelante, o si ya pasó, la fecha lleva el año cuando no es el de hoy.
-  const isNext = first >= today && first < addMonthsISO(today, 12);
-  const date = formatDueDate(first, isNext ? first : today);
-  return `${money(p.advance)} quedan como adelanto ${p.advanceDueDates.length === 1 ? 'del pago del' : 'de los pagos desde el'} ${date}`;
+  if (BigInt(p.advanceCapital) > 0n && first !== undefined) {
+    const where = p.advanceDueDates.length === 1 ? 'al pago del' : 'a los pagos desde el';
+    sentences.push(`${money(p.advanceCapital)} ${where} ${paymentDate(first, today)}`);
+  }
+  if (BigInt(p.extra) > 0n && p.lowered) {
+    const left = p.lowered.count === 1 ? 'queda 1' : `quedan ${p.lowered.count}`;
+    sentences.push(`${money(p.extra)} bajan tus cuotas siguientes: ${left} de ${money(p.lowered.amount)}`);
+  }
+  if (sentences.length === 0) return null;
+  if (p.paidOff) sentences.push(`${p.description} queda pagada`);
+  // Una sola parte de lo que se debía se lee sin punto final, como siempre; lo demás son frases completas.
+  const text = sentences.length === 1 && parts.length > 0 ? sentences[0] : `${sentences.join('. ')}.`;
+  return { label: `${p.description}:`, text };
 }

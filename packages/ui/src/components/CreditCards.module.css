@@ -393,10 +393,6 @@
   border-bottom: 1px solid var(--border);
 }
 
-.advance {
-  text-wrap: balance;
-}
-
 .splitRow strong {
   font-weight: 700;
   overflow-wrap: anywhere;
