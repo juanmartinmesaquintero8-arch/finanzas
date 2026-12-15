@@ -8,7 +8,7 @@ import { CardPurchase } from './card-purchase';
 import { cardFeesDue, commissionCommitment, monthInWords } from './card-commitments';
 import { commissionLeft, commissionParts } from './commission';
 import { CreditCard, YearMonth } from './credit-card';
-import { computeSchedule, purchaseSchedule, ScheduledInstallment } from './purchase-schedule';
+import { computeSchedule, firstInstallmentBilling, purchaseSchedule, ScheduledInstallment } from './purchase-schedule';
 
 /** Algo que se debe hoy en una tarjeta, ya sin lo pagado. */
 export interface DueItem {
@@ -105,10 +105,12 @@ function installmentItems(purchase: CardPurchase, schedule: readonly ScheduledIn
   return items;
 }
 
-/** La comisión que falta entra en lo debido cuando se factura la cuota 1; `item` es esa entrada. */
-function commissionDue(purchase: CardPurchase, schedule: readonly ScheduledInstallment[], owed: Money, today: number, until: number) {
-  const first = schedule.find((r) => r.number === 1);
-  const billed = owed.isPositive() && first !== undefined && isBilled(first, today, until);
+/**
+ * La comisión que falta entra en lo debido cuando se factura la cuota 1 original (aunque la compra esté cuadrada
+ * con el extracto: la comisión tiene su propia regla); `item` es esa entrada.
+ */
+function commissionDue(purchase: CardPurchase, cutDay: number | undefined, owed: Money, today: number, until: number) {
+  const billed = owed.isPositive() && isBilled(firstInstallmentBilling(purchase, cutDay), today, until);
   const item: DueItem | undefined = billed
     ? { kind: 'COMMISSION', purchaseId: purchase.id, dueDate: purchase.firstDueDate, amount: owed, overdue: purchase.firstDueDate.getTime() < today }
     : undefined;
@@ -168,7 +170,7 @@ export function cardSnapshot(card: CreditCard, purchases: readonly CardPurchase[
   const balances = open.map((purchase) => {
     const schedule = purchaseSchedule(purchase, own, card.cutDay, on, card.dueDay);
     const owed = commissionLeft(purchase, commissions.get(purchase.id));
-    const { billed, item } = commissionDue(purchase, schedule, owed, today, until);
+    const { billed, item } = commissionDue(purchase, card.cutDay, owed, today, until);
     if (item) due.push(item);
     due.push(...installmentItems(purchase, schedule, today, until));
     return balanceOf(purchase, schedule, owed, billed, today, until);
