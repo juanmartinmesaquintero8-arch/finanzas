@@ -25,3 +25,26 @@ describe('los pagos ya guardados no cambian de significado', () => {
     expect(figuresDigest(card, purchases, s.payments.map((p) => thaw(p, card.id)))).toBe(s.digest);
   });
 });
+
+/**
+ * 24 tarjetas con 97 pagos guardados con el reparto de antes del adelanto por fecha, cuando la plata de más iba en
+ * `EXTRA` y se elegía «terminar antes» (SHORTEN) o «bajar la cuota» (LOWER). La huella se sacó con el código anterior
+ * a «abonar como el banco»: esos pagos tienen que seguir dando exactamente las mismas cifras.
+ */
+const extraScenarios: { seed: number; payments: FrozenPayment[]; digest: string }[] = JSON.parse(
+  readFileSync(join(__dirname, '__fixtures__', 'stored-extra-payments.json'), 'utf8'),
+);
+
+describe('los pagos viejos con plata de más (EXTRA) no cambian de significado', () => {
+  it('hay pagos con «terminar antes» y con «bajar la cuota» en la muestra', () => {
+    const all = extraScenarios.flatMap((s) => s.payments);
+    expect(all.length).toBe(97);
+    expect(all.filter((p) => p.extraMode === 'SHORTEN').length).toBeGreaterThan(10);
+    expect(all.filter((p) => p.extraMode === 'LOWER').length).toBeGreaterThan(10);
+  });
+
+  it.each(extraScenarios.map((s) => [s.seed, s] as const))('tarjeta %i: mismas cifras que antes del reparto nuevo', (_, s) => {
+    const { card, purchases } = randomCardScenario(fixedRandom(BigInt(s.seed)));
+    expect(figuresDigest(card, purchases, s.payments.map((p) => thaw(p, card.id)))).toBe(s.digest);
+  });
+});
