@@ -155,6 +155,15 @@ test('tarjetas: crea tarjeta y compra, paga parcial, paga con plata de más y de
   await page.getByRole('button', { name: 'Ver con datos de ejemplo' }).click();
   await expect(page.getByText('Deuda total en tarjetas')).toBeVisible();
 
+  // Inicio junta lo de la tarjeta en un solo pago por fecha, que lleva a Tarjetas. El manejo de abril venció el 15:
+  // queda en hoy y lo dice.
+  await page.goto('./?h=3m');
+  const cardPayment = page.getByRole('link', { name: /^Pago de Visa de ejemplo/ }).first();
+  await expect(cardPayment).toContainText('20 abr 2026 · Bancolombia · Manejo · incluye lo vencido$ 18.000');
+  expect((await cardPayment.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await cardPayment.click();
+  await expect(page.getByRole('link', { name: 'Tarjetas' })).toHaveAttribute('aria-current', 'true');
+
   await page.goto('programados/?tipo=tarjetas');
   await expect(page.getByRole('link', { name: 'Tarjetas' })).toHaveAttribute('aria-current', 'true');
   expect((await page.getByRole('link', { name: 'Tarjetas' }).boundingBox())!.height).toBeGreaterThanOrEqual(48);
