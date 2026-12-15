@@ -127,9 +127,14 @@ La comisión de la compra no se toca, porque ya tiene su propio campo.
   igual; en una compra **con intereses** no: **la tarjeta deja de cargar**. Comprobado con el código publicado: el
   ejemplo de §3 al 2 % mensual falla con «Antes de abonar de más hay que pagar lo facturado.»; al 0 % da
   100.000, 86.667, 86.667 y 86.666. Antes de volver a la versión anterior hay que hacer una de estas dos cosas:
-  1. deshacer con «Deshacer último pago de la tarjeta» los pagos con plata de más hechos con esta versión (los que
-     dicen «bajan tus cuotas siguientes»), y registrarlos de nuevo después;
+  1. deshacer los pagos con plata de más hechos con esta versión (los que dicen «bajan tus cuotas siguientes»).
+     «Deshacer último pago de la tarjeta» solo quita el último pago, así que hay que deshacer, uno por uno desde el
+     más reciente, ese pago **y todos los que vinieron después** (también los que no llevan plata de más), y
+     registrarlos de nuevo después de volver;
   2. o recuperar la copia de seguridad hecha antes de publicar esta versión (se pierde lo registrado desde entonces).
+- Una copia de seguridad hecha con esta versión después de un pago con plata de más en una compra con intereses
+  **tampoco se puede recuperar en la versión anterior**: la tarjeta no carga. Para volver atrás sirve solo una copia
+  hecha antes de ese pago, o una hecha después de deshacerlo como dice el punto 1.
 
 ## 6. Criterios de aceptación
 
