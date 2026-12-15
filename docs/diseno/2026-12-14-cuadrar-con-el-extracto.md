@@ -91,8 +91,18 @@ La comisión de la compra no se toca, porque ya tiene su propio campo.
 - El ajuste se guarda dentro de la compra. La base local no cambia de versión.
 - Copia de seguridad **v7**: incluye el ajuste. Las copias v1 a v6 se siguen recuperando.
 - Validaciones de la copia: los mismos límites que el formulario, fechas válidas, `afterSeq` existente.
-- **Volver a la versión anterior**: la versión anterior ignoraría el ajuste y mostraría las cuotas viejas.
-  Antes de volver hay que quitar los ajustes, o recuperar la copia hecha antes de publicar.
+- Validaciones de la copia además: el día de pago del ajuste (1 a 31) y que el total que puede cobrar la compra
+  cuadrada quepa en los números de la app.
+- **Volver a la versión anterior**: la versión anterior no conoce el ajuste. Si una compra cuadrada recibió pagos
+  después de cuadrarla, esos pagos se repartieron con las cuotas del ajuste y el plan viejo no los entiende: **la
+  tarjeta deja de cargar** (y con ella Inicio y las gráficas). No basta con «quitar los ajustes», porque la app
+  no deja quitarlos mientras existan esos pagos. Antes de volver hay que hacer una de estas dos cosas:
+  1. En cada compra cuadrada, deshacer con «Deshacer último pago de la tarjeta» los pagos hechos después de
+     cuadrarla (la fila dice desde qué fecha), y luego tocar «Quitar ajuste». Hecho esto, la versión anterior
+     muestra todo como antes de cuadrar. Los pagos deshechos se vuelven a registrar después.
+  2. O recuperar la copia de seguridad hecha antes de publicar esta versión (se pierde lo registrado desde entonces).
+- Una copia hecha con la versión anterior (v6) no trae los ajustes: si se recupera, las compras vuelven a sus
+  cuotas originales. Si además trae pagos hechos con el ajuste, aplica lo mismo que en el punto anterior.
 
 ## 5. Abonar como el banco
 
