@@ -81,6 +81,7 @@ describe('cuadrar una compra desde la lista', () => {
     const form = await screen.findByRole('form', { name: 'Cuadrar Avance con el extracto' });
     expect(within(form).getByText('Fecha límite del extracto: 18 dic')).toBeInTheDocument();
     expect(within(form).getByLabelText('Fecha de la siguiente cuota')).toHaveValue('2027-01-18');
+    expect(within(form).getByLabelText('Fecha de la siguiente cuota')).toHaveAttribute('min', '2026-12-19');
     await user.type(within(form).getByLabelText('Capital que cobra este extracto'), '0');
     await user.type(within(form).getByLabelText('Intereses que cobra este extracto'), '9000');
     await user.type(within(form).getByLabelText('Saldo que queda después'), '260000');

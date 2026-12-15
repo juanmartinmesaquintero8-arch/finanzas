@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { validateAdjustmentForm, type CardsApi } from '../lib/cards';
-import { formatDueDate, formatGroupedDigits, formatMoneyCompact } from '../lib/format';
+import { addDays, formatDueDate, formatGroupedDigits, formatMoneyCompact } from '../lib/format';
 import type { AdjustmentInput, AdjustmentPreview, CardView, PurchaseView } from '../lib/types';
 import { SAVE_FAILED, useSubmit } from '../lib/use-submit';
 import type { FieldErrors } from '../lib/validation';
@@ -166,7 +166,7 @@ export function StatementAdjustForm({ card, purchase, today, api, onDone, onCanc
         <label className={ui.label} htmlFor={fieldId('nextDueDate')}>
           Fecha de la siguiente cuota
         </label>
-        <input id={fieldId('nextDueDate')} type="date" className={ui.input} min={dueDate} value={nextDueDate} {...errorProps('nextDueDate')} onChange={(e) => setNextDueDate(e.target.value)} />
+        <input id={fieldId('nextDueDate')} type="date" className={ui.input} min={addDays(dueDate, 1)} value={nextDueDate} {...errorProps('nextDueDate')} onChange={(e) => setNextDueDate(e.target.value)} />
         {errorText('nextDueDate')}
       </div>
       {formError && (
