@@ -13,9 +13,8 @@ export interface AllocateOptions {
   /**
    * Día de pago de la tarjeta. El pago siguiente son las cuotas que vencen hasta la fecha de pago de la tarjeta en o
    * después de la primera cuota por adelantar (así entran las compras con un día de pago propio un día antes).
-   * Sin él, solo las cuotas de esa primera fecha.
    */
-  dueDay?: number;
+  dueDay: number;
 }
 
 /** El modo con que se guardan los pagos con plata de más: bajan las cuotas siguientes, como el banco. */
@@ -118,7 +117,7 @@ export function allocatePayment(due: readonly DueItem[], amount: Money, options:
   const rows = options.purchases.flatMap((b) => b.advanceRows.map((r) => ({ b, r })));
   const first = rows.reduce((min, { r }) => Math.min(min, r.dueDate.getTime()), Number.POSITIVE_INFINITY);
   const limit =
-    first === Number.POSITIVE_INFINITY || options.dueDay === undefined ? first : nextPaymentDate(new Date(first), options.dueDay).getTime();
+    first === Number.POSITIVE_INFINITY ? first : nextPaymentDate(new Date(first), options.dueDay).getTime();
   // Lo que le falta a una cuota por adelantar, descontando lo que ya recibe de este mismo pago.
   const pay = (b: PurchaseBalance, r: AdvanceRow): void => {
     const prev = out.get(`I:${b.purchase.id}:${r.number}`);

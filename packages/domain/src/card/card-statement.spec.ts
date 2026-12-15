@@ -34,7 +34,7 @@ describe('cardStatement', () => {
     expect(amounts(s)).toEqual([125_000n, 12_500n, 0n, 0n, 125_000n, 12_500n, 637_500n]);
   });
 
-  it('REVIEW 1, como el banco: el 1 feb con dos compras: lo de más bajó las cuotas del avance; cuotas 395.834 sin adelanto = Σ cardDue', () => {
+  it('como el banco, el 1 feb con dos compras: lo de más bajó las cuotas del avance; cuotas 395.834 sin adelanto = Σ cardDue', () => {
     // 1 dic: 430.000 de lo debido, 425.000 al pago del 18 ene y 175.000 bajan las 6 cuotas que siguen del avance
     // (750.000 → 575.000: 95.834, 95.834, 95.833…). El 1 feb: cuota 3 del avance (95.834) y del televisor (300.000).
     const tv = avance({ id: 'tv', description: 'Televisor', amount: cop(900_000), installments: 3, purchaseDate: d('2026-11-05'), commission: undefined });

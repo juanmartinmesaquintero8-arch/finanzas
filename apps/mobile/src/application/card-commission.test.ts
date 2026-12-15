@@ -106,7 +106,7 @@ describe('compras con comisión', () => {
     expect((await stored()).commission ?? '0').toBe('0');
   });
 
-  it('REVIEW 4: con 2 cuotas ya pagadas, la comisión no se debe ni crea movimientos', async () => {
+  it('con 2 cuotas ya pagadas al registrarla, la comisión no se debe ni crea movimientos', async () => {
     expect(await s.cards.addPurchase(advance({ paidInstallments: 2 }))).toEqual({ ok: true });
     expect(await s.cards.paymentShortcuts(cardId, '2026-11-03')).toMatchObject({ ok: true, max: '750000' });
     expect(await commissionCommitments()).toHaveLength(0);
@@ -549,7 +549,7 @@ describe('pagar la tarjeta con comisión', () => {
     expect((await movements()).map((t) => t.description)).toEqual([`${'A'.repeat(160 - ' (comisión)'.length)} (comisión)`]);
   });
 
-  it('REVIEW 2: deshacer quita el movimiento de la comisión y la comisión se vuelve a deber', async () => {
+  it('deshacer quita el movimiento de la comisión y la comisión se vuelve a deber', async () => {
     await advanceOnDec1();
     const before = { shortcuts: await shortcuts(), commitments: await commissionCommitments() };
     expect(before.commitments.map((c) => [c.date, c.amount.amount])).toEqual([['2026-12-18', '5000']]);

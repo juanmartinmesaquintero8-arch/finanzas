@@ -108,7 +108,7 @@ describe('allocatePayment: comisión, pago siguiente y plata de más (como el ba
       ['COMMISSION', 'av', null, 5_000n], ['COMMISSION', 'tv', null, 2_000n], ['INSTALLMENT', 'av', 1, 0n, 3_000n]]);
   });
 
-  it('REVIEW 1, como el banco: después del pago siguiente, lo de más baja las cuotas de la compra más antigua, sin cambiar fechas', () => {
+  it('como el banco: después del pago siguiente, lo de más baja las cuotas de la compra más antigua, sin cambiar fechas', () => {
     const tv = avance({ id: 'tv', description: 'Televisor', amount: cop(900_000), installments: 3, purchaseDate: d('2026-11-05'), commission: undefined });
     const allocations = allocate(nu(), [avance(), tv], [], d('2026-12-01'), 1_030_000);
     expect(flat(allocations)).toEqual([
@@ -132,7 +132,7 @@ describe('allocatePayment: comisión, pago siguiente y plata de más (como el ba
     expect(computeSchedule(av, al(400_000), 28, d('2027-01-05'))[1]!.interestDue.amount).toBe(12_500n);
   });
 
-  it('REVIEW 3: pagos viejos EXTRA SHORTEN/LOWER se leen igual y un pago nuevo encima paga el siguiente y baja las demás', () => {
+  it('pagos viejos con EXTRA (terminar antes o bajar la cuota) se leen igual y un pago nuevo encima paga el siguiente y baja las demás', () => {
     const old = (mode: ExtraMode) => createCardPayment({ id: 'old', cardId: 'c1', seq: 1, paidOn: d('2026-02-15'), fromAccountId: 'a1', total: cop(424_000), extraMode: mode,
       allocations: [inst(1, 24_000, 100_000), { kind: 'EXTRA', purchaseId: 'p1', capital: cop(300_000) }], transactionIds: [] });
     expect(computeSchedule(p1, [old('SHORTEN')]).map((r) => r.capitalDue.amount)).toEqual([100_000n, ...Array(8).fill(100_000n)]);
