@@ -64,8 +64,8 @@ const err = (text: string) => {
 };
 
 describe('copia v7: el ajuste con el extracto', () => {
-  it('la versión es 7', () => {
-    expect(BACKUP_VERSION).toBe(7);
+  it('la versión actual (8) sigue leyendo esta forma', () => {
+    expect(BACKUP_VERSION).toBe(8);
   });
 
   it('recupera el ajuste de la compra; ausente o null es una compra sin ajuste', () => {
@@ -159,7 +159,7 @@ describe('ida y vuelta con los servicios reales', () => {
     const { text, problem } = await s.backup.create();
     expect(problem).toBeNull();
     const saved = JSON.parse(text);
-    expect(saved.version).toBe(7);
+    expect(saved.version).toBe(8);
     expect(saved.cardPurchases[0].adjustment).toEqual(adjustment());
 
     const otherName = `bk7-otro-${Math.random()}`;

@@ -21,6 +21,7 @@ import {
   type Allocation,
   type CardFee,
   type CardPayment,
+  type CutChange,
   type ExtraMode,
   type Frequency,
   type StatementAdjustment,
@@ -33,7 +34,7 @@ import { isoDay, parseDay } from './support';
 import { toAccountView, toScheduledView, toTransactionView } from './views';
 
 /** Versión del formato del archivo. Subirla cuando cambie la forma de los datos. */
-export const BACKUP_VERSION = 7;
+export const BACKUP_VERSION = 8;
 
 /** Tamaño máximo del archivo de copia (bytes). */
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
@@ -82,6 +83,7 @@ function toCardRow(c: CreditCard) {
     name: c.name,
     dueDay: c.dueDay,
     cutDay: c.cutDay ?? null,
+    ...(c.cutHistory.length > 0 ? { cutHistory: c.cutHistory.map((h) => ({ until: isoDay(h.until), cutDay: h.cutDay })) } : {}),
     paymentAccountId: c.paymentAccountId,
     fee: c.fee.kind === 'NONE' ? { kind: c.fee.kind } : { kind: c.fee.kind, amount: c.fee.amount.toJSON() },
     rate: c.rate ? { basis: c.rate.basis, ppm: c.rate.ppm } : null,
@@ -333,7 +335,20 @@ function parseCardRate(raw: unknown, who: string): InterestRate | undefined {
   }
 }
 
-function parseCard(raw: unknown): CreditCard {
+/** Desde esta versión una tarjeta puede traer el historial de su día de corte. */
+const CUT_HISTORY_SINCE = 8;
+
+/** Historial del corte: ausente o null es que nunca cambió; el orden y los días los valida la tarjeta. */
+function parseCutHistory(raw: unknown, who: string, version: number): CutChange[] | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  if (version < CUT_HISTORY_SINCE || !Array.isArray(raw)) throw invalidData(who);
+  return raw.map((item) => {
+    if (!isObj(item) || typeof item.cutDay !== 'number') throw invalidData(who);
+    return { until: cardDate(item.until, who), cutDay: item.cutDay };
+  });
+}
+
+function parseCard(raw: unknown, version: number): CreditCard {
   if (!isObj(raw)) throw new Invalid(DAMAGED);
   const who = labelOf('card', raw.name);
   const cardId = cardScopedId(raw.id, who);
@@ -341,12 +356,14 @@ function parseCard(raw: unknown): CreditCard {
   const fee = parseCardFee(raw.fee, who);
   const rate = parseCardRate(raw.rate, who);
   const name = text(raw.name, who);
+  const cutHistory = parseCutHistory(raw.cutHistory, who, version);
   return checked(who, () =>
     CreditCard.create({
       id: cardId,
       name,
       dueDay: raw.dueDay as number,
       cutDay: raw.cutDay === null || raw.cutDay === undefined ? undefined : (raw.cutDay as number),
+      cutHistory,
       paymentAccountId: id(raw.paymentAccountId),
       fee,
       rate,
@@ -615,7 +632,7 @@ export function parseBackup(text: string): ParsedBackup {
       transactions = transactionsRaw.map(parseTransaction);
       scheduledExpenses = scheduledRaw.map(parseScheduled);
       scheduledIncomes = incomesRaw.map(parseIncome);
-      creditCards = cardsRaw.map(parseCard);
+      creditCards = cardsRaw.map((c) => parseCard(c, version));
       cardPurchases = purchasesRaw.map((p) => parsePurchase(p, version));
       const cardNames = new Map(creditCards.map((c) => [c.id, c.name]));
       cardPayments = paymentsRaw.map((p) => parseCardPayment(p, cardNames, version));
