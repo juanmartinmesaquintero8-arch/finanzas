@@ -130,6 +130,16 @@ describe('cambiar el día de corte de una tarjeta con pagos', () => {
     expect((await card()).purchases.find((p) => p.description === 'Audífonos')?.dueDayAnchor).toBe(15);
   });
 
+  it('si ya no quedan pagos, cambiar el corte otra vez borra el historial: no hay nada que proteger', async () => {
+    await cardWithPayments();
+    expect(await s.cards.updateCard(cardId, cardInput({ cutDay: 28 }))).toEqual({ ok: true });
+    for (let i = 0; i < 3; i++) expect(await s.cards.undoLastCardPayment(cardId)).toEqual({ ok: true });
+    expect(await s.cards.updateCard(cardId, cardInput({ cutDay: 20 }))).toEqual({ ok: true });
+    const row = (await db.getAll('creditCards'))[0]!;
+    expect(row.cutDay).toBe(20);
+    expect(row.cutHistory).toBeUndefined();
+  });
+
   it('sin cambio de corte, o sin pagos, no hay nada que confirmar aquí', async () => {
     expect(await s.cards.createCard(cardInput())).toEqual({ ok: true });
     cardId = (await s.cards.list())[0]!.id;

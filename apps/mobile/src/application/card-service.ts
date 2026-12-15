@@ -581,7 +581,8 @@ export class CardService {
     const keep = (): CreditCard => CreditCard.create({ ...edited.toProps(), cutHistory: edited.cutDay === undefined ? [] : existing.cutHistory });
     if (edited.cutDay === existing.cutDay) return keep();
     const payments = await this.ctx.cardPayments.findByCard(existing.id);
-    if (payments.length === 0) return keep();
+    // Sin pagos no hay nada que proteger: el corte nuevo rige para todo, también lo de antes.
+    if (payments.length === 0) return CreditCard.create({ ...edited.toProps(), cutHistory: [] });
     if (edited.cutDay === undefined) throw new AppError(CUT_REMOVAL_LOCKED);
     if (existing.cutDay === undefined) throw new AppError(CUT_LOCKED);
     const today = this.today();
