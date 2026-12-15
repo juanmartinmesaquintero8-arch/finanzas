@@ -29,7 +29,6 @@ export function CutChangeConfirm({ preview, cutDay, today, pending, onConfirm, o
       <p className={styles.lead}>Los extractos que ya cortaron no cambian. Desde hoy la tarjeta corta el día {cutDay}.</p>
       <ul className={styles.facts}>
         <li>
-          <span className={styles.label}>Periodo</span>
           Próximo extracto: {periodText(after, today)} (antes {periodText(before, today)}). Se paga el {formatDueDate(after.dueDate, today)}.
         </li>
         <li>

@@ -492,3 +492,43 @@ test('una dirección que no existe muestra la página 404, sin violaciones de CS
   await expect(page.getByRole('heading', { level: 1, name: '404' })).toBeVisible();
   await expectNoViolations(page, consoleErrors);
 });
+
+test('cambiar el corte de una tarjeta con pagos: confirma el periodo nuevo y lo ya cortado no cambia', async ({ page }) => {
+  const consoleErrors = await watchViolations(page);
+  await registerAdvance(page);
+  // 1 de diciembre: se paga el extracto del 18 de diciembre (corte del 28 de noviembre).
+  await page.clock.setFixedTime(new Date('2026-12-01T12:00:00-05:00'));
+  await page.reload();
+  const card = advanceCard(page);
+  await card.getByRole('button', { name: `Pagar tarjeta ${NU}` }).click();
+  await page.getByRole('button', { name: 'Otro valor' }).click();
+  await page.getByLabel('¿Cuánto pagaste?').fill('130000');
+  await page.getByRole('button', { name: 'Continuar' }).click();
+  await page.getByRole('button', { name: 'Sí, registrar el pago' }).click();
+  await expect(page.getByText('Pago registrado.')).toBeVisible();
+
+  // 2 de diciembre: el corte era el 5, no el 28.
+  await page.clock.setFixedTime(new Date('2026-12-02T12:00:00-05:00'));
+  await page.reload();
+  await advanceCard(page).getByRole('button', { name: `Editar tarjeta ${NU}` }).click();
+  await page.getByLabel('Día de corte').fill('5');
+  await page.getByRole('button', { name: 'Guardar cambios' }).click();
+  const confirm = page.getByRole('region', { name: 'Confirmar el nuevo día de corte' });
+  await expect(confirm.getByText('Los extractos que ya cortaron no cambian. Desde hoy la tarjeta corta el día 5.', { exact: true })).toBeVisible();
+  await expect(confirm.getByText(/^Próximo extracto:/)).toHaveText('Próximo extracto: 29 nov 2026 – 5 ene 2027 (antes 29 nov – 28 dic). Se paga el 18 ene 2027.');
+  await expectNoViolations(page, consoleErrors);
+  await confirm.getByRole('button', { name: 'Sí, cambiar el corte' }).click();
+
+  // El extracto ya cortado y pagado sigue igual, y la deuda también.
+  await expectStatement(page, { due: '18 dic', period: '29 oct – 28 nov' }, [
+    ['Pago mínimo', '$0'],
+    ['Pago total', '$875.000'],
+  ]);
+  await expect(advanceCard(page).getByText('Debes en total $875.000', { exact: true })).toBeVisible();
+  // Después del 18 de diciembre se ve el periodo nuevo.
+  await page.clock.setFixedTime(new Date('2026-12-19T12:00:00-05:00'));
+  await page.reload();
+  const statement = page.getByRole('region', { name: `Extracto de ${NU}` });
+  await expect(statement.getByText(/^Periodo /)).toHaveText('Periodo 29 nov 2026 – 5 ene 2027');
+  await expectNoViolations(page, consoleErrors);
+});
