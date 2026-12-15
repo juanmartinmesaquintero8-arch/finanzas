@@ -262,9 +262,9 @@ function billedInterest(due: readonly DueItem[]): Map<string, BilledInterest> {
  * La próxima cuota es la primera con capital por pagar, y las anteriores a ella cuentan como pagadas: el interés
  * que aún puedan deber se cobra aparte, en el extracto.
  */
-function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, billed: BilledInterest, locked: boolean): PurchaseView {
+function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, billed: BilledInterest, locked: boolean, adjustmentLock: string | null = null): PurchaseView {
   if (!balance) {
-    return { ...purchaseFields(p), locked, paidCount: p.paidInstallments, installmentCount: p.installments, next: null, commissionOwed: '0', interestOwed: '0', interestOverdue: '0' };
+    return { ...purchaseFields(p), locked, adjustmentLock, paidCount: p.paidInstallments, installmentCount: p.installments, next: null, commissionOwed: '0', interestOwed: '0', interestOverdue: '0' };
   }
   // En una compra cuadrada, una cuota del extracto solo de intereses no se cuenta, igual que en Inicio y la proyección.
   const schedule = balance.schedule.slice(uncountedRows(p));
@@ -273,6 +273,7 @@ function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, b
   return {
     ...purchaseFields(p),
     locked,
+    adjustmentLock,
     paidCount: row ? index : schedule.length,
     installmentCount: schedule.length,
     next: row
@@ -288,7 +289,7 @@ function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, b
   };
 }
 
-function purchaseFields(p: CardPurchase): Omit<PurchaseView, 'next' | 'locked' | 'paidCount' | 'installmentCount' | 'commissionOwed' | 'interestOwed' | 'interestOverdue'> {
+function purchaseFields(p: CardPurchase): Omit<PurchaseView, 'next' | 'locked' | 'adjustmentLock' | 'paidCount' | 'installmentCount' | 'commissionOwed' | 'interestOwed' | 'interestOverdue'> {
   return {
     id: p.id,
     cardId: p.cardId,
@@ -423,7 +424,9 @@ export class CardService {
     const balances = new Map(snapshot.balances.map((b) => [b.purchase.id, b]));
     const interest = billedInterest(snapshot.due);
     const withPayments = purchasesWithPayments(ownPayments);
-    const views = own.map((p) => toPurchaseView(p, balances.get(p.id), interest.get(p.id) ?? NO_INTEREST, isLocked(p, withPayments))).sort(byPendingFirst);
+    const todayText = isoDay(today);
+    const lockOf = (p: CardPurchase) => adjustmentLock(p, ownPayments, todayText, 'volver a cuadrarla o quitar el ajuste');
+    const views = own.map((p) => toPurchaseView(p, balances.get(p.id), interest.get(p.id) ?? NO_INTEREST, isLocked(p, withPayments), lockOf(p))).sort(byPendingFirst);
     const overdue = snapshot.due.filter((i) => i.overdue);
     const statement = cardStatement(card, own, ownPayments, today, CURRENCY, snapshot);
     const payable = statement.totalPayment.isPositive(); // El pago total del extracto es `maxPayment`.

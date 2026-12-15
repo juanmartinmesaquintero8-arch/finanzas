@@ -205,6 +205,7 @@ function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEdit
               </div>
               <PurchaseStatus purchase={p} today={today} />
               {p.adjustedOn && <p className={styles.meta}>{`Cuadrada con el extracto el ${formatDueDate(p.adjustedOn, today)}`}</p>}
+              {p.adjustmentLock && <p className={styles.help}>{p.adjustmentLock}</p>}
               {panel === `undo:${p.id}` ? (
                 <ConfirmPanel
                   label={`Deshacer último pago de ${p.description}`}
@@ -235,12 +236,12 @@ function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEdit
                 />
               ) : (
                 <div className={styles.actions}>
-                  {!p.closedOn && (
+                  {!p.closedOn && !p.adjustmentLock && (
                     <button type="button" className={ui.buttonGhost} aria-label={`Cuadrar con el extracto: ${p.description}`} onClick={() => onAdjustPurchase(p)}>
                       Cuadrar con el extracto
                     </button>
                   )}
-                  {p.adjustedOn && (
+                  {p.adjustedOn && !p.adjustmentLock && (
                     <button type="button" className={ui.buttonGhost} aria-label={`Quitar ajuste: ${p.description}`} onClick={() => setPanel(`unadjust:${p.id}`)}>
                       Quitar ajuste
                     </button>

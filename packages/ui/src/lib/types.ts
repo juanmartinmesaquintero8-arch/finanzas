@@ -196,6 +196,8 @@ export interface PurchaseView {
   locked: boolean;
   /** Día en que se cuadró con el extracto ('YYYY-MM-DD'); null si sus cuotas salen del monto original. */
   adjustedOn: string | null;
+  /** Por qué no se puede volver a cuadrar ni quitar el ajuste (pagos posteriores que tocaron la compra); null si se puede. */
+  adjustmentLock: string | null;
 }
 
 export interface PendingFeeView {

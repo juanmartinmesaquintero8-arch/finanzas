@@ -34,7 +34,7 @@ const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
   interestOwed: '0',
   interestOverdue: '0',
   locked: true,
-  adjustedOn: null,
+  adjustedOn: null, adjustmentLock: null,
   next: { number: 4, dueDate: '2026-11-15', capital: '100000' },
   ...over,
 });

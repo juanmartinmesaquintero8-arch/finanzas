@@ -24,7 +24,7 @@ const next = (number: number, dueDate: string) => ({ number, dueDate, capital: '
 
 const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
   id: 'p1', cardId: 'c1', description: 'Nevera', category: 'Hogar', amount: '1200000', installments: 12, paidInstallments: 0, purchaseDate: '2026-08-02', firstDueDate: '2026-09-15',
-  monthlyRatePpm: 20000, closedOn: null, dueDayAnchor: 15, paidCount: 0, installmentCount: 12, commission: '0', commissionOwed: '0', interestOwed: '0', interestOverdue: '0', locked: false, adjustedOn: null, next: next(1, '2026-12-15'), ...over,
+  monthlyRatePpm: 20000, closedOn: null, dueDayAnchor: 15, paidCount: 0, installmentCount: 12, commission: '0', commissionOwed: '0', interestOwed: '0', interestOverdue: '0', locked: false, adjustedOn: null, adjustmentLock: null, next: next(1, '2026-12-15'), ...over,
 });
 const card = (over: Partial<CardView> = {}): CardView => ({
   id: 'c1', name: 'Visa', dueDay: 15, cutDay: 5, paymentAccountId: 'bc', feeKind: 'FIXED_MONTHLY', feeAmount: '18000', rateBasis: 'MV', rateText: '2', monthlyRatePpm: 20000, chargesInterest: true, debt: '900000',

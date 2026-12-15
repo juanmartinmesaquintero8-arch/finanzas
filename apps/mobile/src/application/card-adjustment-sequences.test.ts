@@ -71,6 +71,10 @@ describe('volver a cuadrar una compra que ya recibió pagos después de cuadrarl
     expect(await s.cards.adjustPurchase(avance, { ...STATEMENT, interest: '20000' })).toEqual(refused);
     expect(await s.cards.previewAdjustment(avance, { ...STATEMENT, interest: '20000' })).toEqual(refused);
     expect(await s.cards.removeAdjustment(avance)).toMatchObject({ ok: false });
+    // La tarjeta lo dice antes de intentarlo.
+    expect((await s.cards.list())[0]!.purchases.find((p) => p.id === avance)!.adjustmentLock).toBe(
+      'Después de cuadrarla, esta compra recibió pagos de la tarjeta (el primero, el 10 sep). Para volver a cuadrarla o quitar el ajuste, primero deshaz esos pagos con «Deshacer último pago de la tarjeta».',
+    );
     await expect(s.cards.list()).resolves.toHaveLength(1);
     await expect(s.summary.projection('2026-12-31')).resolves.toBeDefined();
 

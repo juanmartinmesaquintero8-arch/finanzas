@@ -14,7 +14,7 @@ const none = { lostCount: 0, lostAmount: '0', changedCount: 0 };
 const purchase = (over: Partial<PurchaseView> = {}): PurchaseView => ({
   id: 'p1', cardId: 'c1', description: 'Avance', category: null, amount: '600000', installments: 6, paidInstallments: 0, purchaseDate: '2026-07-05', firstDueDate: '2026-08-18',
   monthlyRatePpm: 20000, closedOn: null, dueDayAnchor: 18, paidCount: 3, installmentCount: 6, commission: '0', commissionOwed: '0', interestOwed: '0', interestOverdue: '0',
-  locked: true, adjustedOn: null, next: { number: 4, dueDate: '2026-12-18', capital: '100000' }, ...over,
+  locked: true, adjustedOn: null, adjustmentLock: null, next: { number: 4, dueDate: '2026-12-18', capital: '100000' }, ...over,
 });
 const card = (over: Partial<CardView> = {}): CardView => ({
   id: 'c1', name: 'Visa', dueDay: 18, cutDay: 28, paymentAccountId: 'bc', feeKind: 'NONE', feeAmount: null, rateBasis: 'MV', rateText: '2', monthlyRatePpm: 20000, chargesInterest: true, debt: '300000',
@@ -135,6 +135,14 @@ describe('cuadrar una compra desde la lista', () => {
     expect(panel).toHaveTextContent('vuelve a las cuotas que tenía antes de cuadrarla');
     await user.click(within(panel).getByRole('button', { name: 'Sí, quitar ajuste' }));
     expect(calls.removeAdjustment).toHaveBeenCalledWith('p1');
+  });
+
+  it('si un pago posterior al ajuste bloquea volver a cuadrar o quitar el ajuste, la fila lo dice antes de tocar nada', () => {
+    const lock = 'Después de cuadrarla, esta compra recibió pagos de la tarjeta (el primero, el 10 dic). Para volver a cuadrarla o quitar el ajuste, primero deshaz esos pagos con «Deshacer último pago de la tarjeta».';
+    render(<CardsScreen cards={[card({ purchases: [purchase({ adjustedOn: '2026-12-02', adjustmentLock: lock })] })]} accounts={accounts} today={TODAY} api={api()} />);
+    expect(screen.getByText(lock)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cuadrar con el extracto/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Quitar ajuste/ })).not.toBeInTheDocument();
   });
 
   it('una compra liquidada no se cuadra', () => {
