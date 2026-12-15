@@ -273,9 +273,14 @@ export class IdbLedgerStore {
         Promise.all([
           payments.index('by-card').openCursor(cardPaymentRange(payment.cardId), 'prev'),
           Promise.all(changes.map((c) => purchases.get(c.before.id))),
-        ]).then(([last, rows]) => {
+          purchases.index('by-card').getAll(payment.cardId),
+        ]).then(([last, rows, all]) => {
           if (!last || last.value.id !== payment.id) return;
           if (!changes.every((c, i) => sameRow(c.before, rows[i]))) return;
+          // Una compra cuadrada que ya cuenta este pago y no viene en `changes` se cuadró después de leer: su `afterSeq`
+          // quedaría apuntando a un pago que ya no existe, y el próximo pago, con la misma seq, no contaría para ella.
+          const changed = new Set(changes.map((c) => c.before.id));
+          if (all.some((row) => !changed.has(row.id) && (row.adjustment?.afterSeq ?? -1) >= payment.seq)) return;
           for (const id of last.value.transactionIds) track(tx.objectStore('transactions').delete(id));
           track(payments.delete(payment.id));
           for (const c of changes) track(purchases.put(toStoredCardPurchase(c.after)));

@@ -120,4 +120,17 @@ describe('las demás escrituras respetan el ajuste', () => {
     expect(await db.count('cardPayments')).toBe(0);
     expect((await db.get('cardPurchases', 'p1'))!.adjustment?.afterSeq).toBe(0);
   });
+
+  it('deshacer un pago no se guarda si entretanto se cuadró otra compra de la tarjeta que ya contaba ese pago', async () => {
+    const store = new IdbLedgerStore(db);
+    await db.put('cardPayments', toStoredCardPayment(payment('x1', 1, 'p2')));
+    await db.put('cardPurchases', toStoredCardPurchase(nevera()));
+    // Otra pestaña cuadró «Nevera» con el pago 1 ya hecho: el deshacer que se leyó antes no la cambia.
+    await db.put('cardPurchases', toStoredCardPurchase(nevera().adjust(statement({ afterSeq: 1 }))));
+    expect(await store.removeCardPaymentEvent(payment('x1', 1, 'p2'), [])).toBe(false);
+    expect(await db.count('cardPayments')).toBe(1);
+    // Una compra cuadrada antes de ese pago no estorba.
+    await db.put('cardPurchases', toStoredCardPurchase(nevera().adjust(statement({ afterSeq: 0 }))));
+    expect(await store.removeCardPaymentEvent(payment('x1', 1, 'p2'), [])).toBe(true);
+  });
 });
