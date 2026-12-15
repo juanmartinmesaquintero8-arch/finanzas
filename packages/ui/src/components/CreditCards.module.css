@@ -407,3 +407,39 @@
   margin-top: 6px;
   font-variant-numeric: tabular-nums;
 }
+
+/* Antes y después de cuadrar una compra: dos columnas de cifras que se comparan de un vistazo. */
+.compare {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.compare th,
+.compare td {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  text-align: right;
+}
+
+.compare tbody tr:last-child > * {
+  border-bottom: 1px solid var(--border);
+}
+
+.compare thead > tr > * {
+  border-top: 0;
+  padding-top: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.compare tbody th {
+  text-align: left;
+  font-weight: 600;
+}
+
+.compare td + td {
+  padding-left: 12px;
+  font-weight: 800;
+}

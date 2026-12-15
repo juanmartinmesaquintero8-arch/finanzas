@@ -15,6 +15,7 @@ const loading = () => <p className={ui.empty}>Cargando…</p>;
 const CardForm = dynamic(() => import('./CardForm').then((m) => m.CardForm), { loading });
 const PurchaseForm = dynamic(() => import('./PurchaseForm').then((m) => m.PurchaseForm), { loading });
 const CardPaymentForm = dynamic(() => import('./CardPaymentForm').then((m) => m.CardPaymentForm), { loading });
+const StatementAdjustForm = dynamic(() => import('./StatementAdjustForm').then((m) => m.StatementAdjustForm), { loading });
 
 interface Props {
   cards: CardView[];
@@ -29,7 +30,8 @@ type Mode =
   | { kind: 'editCard'; card: CardView }
   | { kind: 'addPurchase'; cardId: string }
   | { kind: 'editPurchase'; purchase: PurchaseView }
-  | { kind: 'payCard'; card: CardView };
+  | { kind: 'payCard'; card: CardView }
+  | { kind: 'adjustPurchase'; card: CardView; purchase: PurchaseView };
 
 /** Pantalla de tarjetas: una por tarjeta, y cada acción se confirma ahí mismo. Sólo presentación. */
 export function CardsScreen({ cards, accounts, today, api }: Props) {
@@ -58,6 +60,7 @@ export function CardsScreen({ cards, accounts, today, api }: Props) {
         {mode.kind === 'editCard' && <CardForm key={mode.card.id} card={mode.card} accounts={accounts} checkRate={(t, b) => api.checkRate(t, b)} checkImpact={(input) => api.cardChangeImpact(mode.card.id, input)} onSubmit={(input) => api.updateCard(mode.card.id, input)} onDone={toList} onCancel={toList} />}
         {mode.kind === 'addPurchase' && <PurchaseForm cards={cards} today={today} api={api} initialCardId={mode.cardId} onDone={toListWith} onCancel={toList} />}
         {mode.kind === 'payCard' && <CardPaymentForm key={mode.card.id} card={mode.card} accounts={accounts} today={today} api={api} onDone={toListWith} onCancel={toList} />}
+        {mode.kind === 'adjustPurchase' && <StatementAdjustForm key={mode.purchase.id} card={mode.card} purchase={mode.purchase} today={today} api={api} onDone={toListWith} onCancel={toList} />}
         {mode.kind === 'editPurchase' && <PurchaseForm key={mode.purchase.id} cards={cards} today={today} api={api} purchase={mode.purchase} onDone={toListWith} onCancel={toList} />}
       </div>
     );
@@ -90,6 +93,7 @@ export function CardsScreen({ cards, accounts, today, api }: Props) {
               onAddPurchase={() => setMode({ kind: 'addPurchase', cardId: card.id })}
               onEdit={() => setMode({ kind: 'editCard', card })}
               onEditPurchase={(purchase) => setMode({ kind: 'editPurchase', purchase })}
+              onAdjustPurchase={(purchase) => setMode({ kind: 'adjustPurchase', card, purchase })}
             />
           ))}
         </ul>
@@ -147,7 +151,7 @@ function NextInstallment({ next, count, today }: { next: NextInstallmentView; co
   );
 }
 
-function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEditPurchase }: {
+function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEditPurchase, onAdjustPurchase }: {
   card: CardView;
   today: string;
   api: CardsApi;
@@ -155,6 +159,7 @@ function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEdit
   onAddPurchase: () => void;
   onEdit: () => void;
   onEditPurchase: (purchase: PurchaseView) => void;
+  onAdjustPurchase: (purchase: PurchaseView) => void;
 }) {
   // Solo una acción abierta por tarjeta, así no se mezclan dos confirmaciones.
   const [panel, setPanel] = useState<string | null>(null);
@@ -199,12 +204,22 @@ function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEdit
                 </span>
               </div>
               <PurchaseStatus purchase={p} today={today} />
+              {p.adjustedOn && <p className={styles.meta}>{`Cuadrada con el extracto el ${formatDueDate(p.adjustedOn, today)}`}</p>}
               {panel === `undo:${p.id}` ? (
                 <ConfirmPanel
                   label={`Deshacer último pago de ${p.description}`}
                   text="Esta cuota vuelve a quedar pendiente. Si la pagaste desde la app, el dinero vuelve a la cuenta; si la habías marcado como ya pagada, ningún saldo cambia."
                   confirmLabel="Sí, deshacer"
                   onConfirm={() => api.undoLastPayment(p.id, { installment: p.paidInstallments })}
+                  onDone={close}
+                  onCancel={close}
+                />
+              ) : panel === `unadjust:${p.id}` ? (
+                <ConfirmPanel
+                  label={`Quitar ajuste de ${p.description}`}
+                  text="La compra vuelve a las cuotas que tenía antes de cuadrarla con el extracto. No se mueve plata de ninguna cuenta."
+                  confirmLabel="Sí, quitar ajuste"
+                  onConfirm={() => api.removeAdjustment(p.id)}
                   onDone={close}
                   onCancel={close}
                 />
@@ -220,7 +235,18 @@ function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEdit
                 />
               ) : (
                 <div className={styles.actions}>
-                  {!last && p.paidInstallments > 0 && !p.closedOn && (
+                  {!p.closedOn && (
+                    <button type="button" className={ui.buttonGhost} aria-label={`Cuadrar con el extracto: ${p.description}`} onClick={() => onAdjustPurchase(p)}>
+                      Cuadrar con el extracto
+                    </button>
+                  )}
+                  {p.adjustedOn && (
+                    <button type="button" className={ui.buttonGhost} aria-label={`Quitar ajuste: ${p.description}`} onClick={() => setPanel(`unadjust:${p.id}`)}>
+                      Quitar ajuste
+                    </button>
+                  )}
+                  {/* Los pagos de una compra cuadrada van solo con «Pagar tarjeta»: el deshacer por cuota no aplica. */}
+                  {!last && !p.adjustedOn && p.paidInstallments > 0 && !p.closedOn && (
                     <button type="button" className={ui.buttonGhost} aria-label={`Deshacer último pago: ${p.description}`} onClick={() => setPanel(`undo:${p.id}`)}>
                       Deshacer último pago
                     </button>
