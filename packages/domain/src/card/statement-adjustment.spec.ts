@@ -125,6 +125,15 @@ describe('computeSchedule de una compra cuadrada', () => {
     ]);
   });
 
+  it('las cuotas del saldo siguen el día de pago de la tarjeta guardado en el ajuste, aunque la compra no tenga ancla', () => {
+    const p = make({ dueDayAnchor: undefined }).adjust(
+      adjustment({ dueDate: d('2026-10-31'), madeOn: d('2026-10-20'), nextDueDate: d('2026-11-30'), capital: cop(0), interest: cop(0), balance: cop(90_000), remaining: 3, dueDayAnchor: 31 }),
+    );
+    expect(rows(p).map((r) => r.dueDate)).toEqual(['2026-11-30', '2026-12-31', '2027-01-31']);
+    expect(() => make().adjust(adjustment({ dueDayAnchor: 32 }))).toThrow(DomainValidationError);
+    expect(() => make().adjust(adjustment({ dueDayAnchor: 1.5 }))).toThrow(DomainValidationError);
+  });
+
   it('sin capital ni intereses en el extracto no hay cuota del extracto', () => {
     const p = make().adjust(adjustment({ capital: cop(0), interest: cop(0), balance: cop(90_000), remaining: 2 }));
     expect(rows(p).map((r) => [r.number, r.dueDate, r.capital])).toEqual([

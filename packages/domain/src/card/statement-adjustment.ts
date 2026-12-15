@@ -26,6 +26,11 @@ export interface StatementAdjustment {
   remaining: number;
   /** Vencimiento de la primera de esas cuotas: después de la fecha límite. */
   nextDueDate: Date;
+  /**
+   * Día de pago de la tarjeta al cuadrar: las cuotas del saldo vencen ese día cada mes (o el último del mes si no existe).
+   * Sin él (ajustes guardados antes de que existiera) se usa el de la compra.
+   */
+  dueDayAnchor?: number;
 }
 
 /** Una cuota del plan de una compra; `fixedInterest` si su interés lo fijó el extracto. */
@@ -62,6 +67,7 @@ export function validAdjustment(a: StatementAdjustment, currency: string): State
     assertDomain(a.remaining === 0, 'Sin saldo no quedan cuotas: escribe 0');
   }
   assertDomain(nextDueDate.getTime() > dueDate.getTime(), 'La siguiente cuota debe ser después de la fecha límite');
+  assertDomain(a.dueDayAnchor === undefined || (Number.isInteger(a.dueDayAnchor) && a.dueDayAnchor >= 1 && a.dueDayAnchor <= 31), 'El día de pago del ajuste no es válido');
   return { ...a, madeOn, dueDate, nextDueDate };
 }
 
@@ -107,7 +113,7 @@ export function purchasePlan(purchase: CardPurchase): PlanInstallment[] {
   if (!adjustment) return buildInstallmentPlan(purchase).map((i) => ({ ...i, fixedInterest: false }));
   return adjustedInstallments(adjustment, {
     monthlyRatePpm: purchase.monthlyRatePpm,
-    dueDayAnchor: purchase.dueDayAnchor,
+    dueDayAnchor: adjustment.dueDayAnchor ?? purchase.dueDayAnchor,
     currency: purchase.amount.currency,
   });
 }

@@ -934,6 +934,7 @@ export class CardService {
       balance: parseMoney(input.balance, 'El saldo'),
       remaining: input.remaining,
       nextDueDate: parseCardDate(input.nextDueDate),
+      dueDayAnchor: card.dueDay,
     };
     const adjusted = purchase.adjust(adjustment);
     assertAdjustmentFits(adjusted);

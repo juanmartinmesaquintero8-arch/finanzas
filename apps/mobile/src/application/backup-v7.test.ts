@@ -37,6 +37,7 @@ const adjustment = (over: Record<string, unknown> = {}) => ({
   balance: cop('1000000'),
   remaining: 10,
   nextDueDate: '2026-05-15',
+  dueDayAnchor: 15,
   ...over,
 });
 const purchase = (over: Record<string, unknown> = {}) => ({
@@ -80,6 +81,7 @@ describe('copia v7: el ajuste con el extracto', () => {
       balance: cop('1000000'),
       remaining: 10,
       nextDueDate: '2026-05-15T00:00:00.000Z',
+      dueDayAnchor: 15,
     });
     for (const none of [null, undefined]) {
       const parsed = parseBackup(file({ cardPurchases: [purchase({ adjustment: none })] }));
@@ -98,8 +100,15 @@ describe('copia v7: el ajuste con el extracto', () => {
     ['otra moneda', { interest: { amount: '1', currency: 'USD' } }],
     ['nada que cobrar', { capital: cop('0'), interest: cop('0'), balance: cop('0'), remaining: 0 }],
     ['orden de pago negativo', { afterSeq: -1 }],
+    ['día de pago imposible', { dueDayAnchor: 32 }],
+    ['día de pago que no es número', { dueDayAnchor: '15' }],
   ])('un ajuste con %s no es válido', (_, over) => {
     expect(err(file({ cardPurchases: [purchase({ adjustment: adjustment(over) })] }))).toMatch(/^La copia (no se puede usar|de seguridad está dañada)/);
+  });
+
+  it('un ajuste sin día de pago se recupera con el de la compra', () => {
+    const r = parseBackup(file({ cardPurchases: [purchase({ adjustment: adjustment({ dueDayAnchor: undefined }) })] }));
+    expect(r.ok && r.snapshot.cardPurchases[0]!.adjustment!.dueDayAnchor).toBeUndefined();
   });
 
   it('un ajuste que no es un objeto no es válido', () => {

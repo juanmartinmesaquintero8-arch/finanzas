@@ -82,6 +82,7 @@ describe('cuadrar una compra con el extracto', () => {
       balance: '1000000',
       remaining: 10,
       nextDueDate: '2026-10-18T00:00:00.000Z',
+      dueDayAnchor: 18,
     });
   });
 

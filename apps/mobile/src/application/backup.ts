@@ -100,6 +100,7 @@ function toAdjustmentRow(a: StatementAdjustment) {
     balance: a.balance.toJSON(),
     remaining: a.remaining,
     nextDueDate: isoDay(a.nextDueDate),
+    ...(a.dueDayAnchor === undefined ? {} : { dueDayAnchor: a.dueDayAnchor }),
   };
 }
 
@@ -372,8 +373,9 @@ const ADJUSTMENT_SINCE = 7;
 function parseAdjustment(raw: unknown, who: string, version: number): StatementAdjustment | undefined {
   if (raw === null || raw === undefined) return undefined;
   if (version < ADJUSTMENT_SINCE || !isObj(raw)) throw invalidData(who);
-  const { afterSeq, remaining } = raw;
+  const { afterSeq, remaining, dueDayAnchor } = raw;
   if (typeof afterSeq !== 'number' || typeof remaining !== 'number') throw invalidData(who);
+  if (dueDayAnchor !== undefined && typeof dueDayAnchor !== 'number') throw invalidData(who);
   return {
     madeOn: cardDate(raw.madeOn, who),
     afterSeq,
@@ -383,6 +385,7 @@ function parseAdjustment(raw: unknown, who: string, version: number): StatementA
     balance: money(raw.balance, who),
     remaining,
     nextDueDate: cardDate(raw.nextDueDate, who),
+    ...(dueDayAnchor === undefined ? {} : { dueDayAnchor }),
   };
 }
 

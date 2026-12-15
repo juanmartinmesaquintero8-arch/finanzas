@@ -21,6 +21,7 @@ const statement = (over: Partial<StatementAdjustment> = {}): StatementAdjustment
   balance: cop(1_000_000),
   remaining: 10,
   nextDueDate: day('2026-05-15'),
+  dueDayAnchor: 15,
   ...over,
 });
 
@@ -67,6 +68,7 @@ describe('el ajuste dentro de la compra guardada', () => {
       balance: '1000000',
       remaining: 10,
       nextDueDate: '2026-05-15T00:00:00.000Z',
+      dueDayAnchor: 15,
     });
     expect(toCardPurchase(row).toProps()).toEqual(adjusted.toProps());
     expect('adjustment' in toStoredCardPurchase(nevera())).toBe(false);

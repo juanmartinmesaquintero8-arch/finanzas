@@ -181,6 +181,7 @@ export function toStoredAdjustment(a: StatementAdjustment): StoredAdjustment {
     balance: a.balance.amount.toString(),
     remaining: a.remaining,
     nextDueDate: a.nextDueDate.toISOString(),
+    ...(a.dueDayAnchor === undefined ? {} : { dueDayAnchor: a.dueDayAnchor }),
   };
 }
 
@@ -195,6 +196,7 @@ function toAdjustment(a: StoredAdjustment, currency: string): StatementAdjustmen
     balance: money(a.balance),
     remaining: a.remaining,
     nextDueDate: parseDay(a.nextDueDate),
+    ...(a.dueDayAnchor === undefined ? {} : { dueDayAnchor: a.dueDayAnchor }),
   };
 }
 

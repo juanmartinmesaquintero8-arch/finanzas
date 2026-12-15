@@ -74,6 +74,8 @@ export interface StoredAdjustment {
   balance: string;
   remaining: number;
   nextDueDate: string;
+  /** Día de pago de la tarjeta al cuadrar; ausente en ajustes guardados antes de existir. */
+  dueDayAnchor?: number;
 }
 
 export interface StoredCardPurchase {
