@@ -427,6 +427,61 @@ test('copia de seguridad: el avance pagado en parte se recupera en un navegador 
   await otherContext.close();
 });
 
+test('cuadrar con el extracto: el pago mínimo pasa a ser el del banco y al quitar el ajuste vuelve el anterior', async ({ page }) => {
+  const consoleErrors = await watchViolations(page);
+  await registerAdvance(page);
+  await page.clock.setFixedTime(new Date('2026-12-01T12:00:00-05:00'));
+  await page.reload();
+  const card = advanceCard(page);
+  const december = { due: '18 dic', period: '29 oct – 28 nov' };
+  const before: [string, string][] = [
+    ['Cuotas del mes', '$125.000'],
+    ['Comisiones', '$5.000'],
+    ['Pago mínimo', '$130.000'],
+    ['Pago total', '$1.005.000'],
+  ];
+  await expectStatement(page, december, before);
+
+  // El extracto del banco cobra 100.000 de capital y 7.300 de intereses, y deja 880.000 en 7 cuotas.
+  await card.getByRole('button', { name: 'Cuadrar con el extracto: Avance a cuenta' }).click();
+  const form = page.getByRole('form', { name: 'Cuadrar Avance a cuenta con el extracto' });
+  await expect(form.getByText('Fecha límite del extracto: 18 dic', { exact: true })).toBeVisible();
+  await expect(form.getByLabel('Fecha de la siguiente cuota')).toHaveValue('2027-01-18');
+  await form.getByLabel('Capital que cobra este extracto').fill('100000');
+  await form.getByLabel('Intereses que cobra este extracto').fill('7300');
+  await form.getByLabel('Saldo que queda después').fill('880000');
+  await form.getByLabel('Cuotas que faltan').fill('7');
+  await form.getByRole('button', { name: 'Ver antes y después' }).click();
+
+  const confirm = page.getByRole('region', { name: 'Confirmar cuadre de Avance a cuenta' });
+  await expect(confirm.getByRole('row', { name: /pago mínimo/i }).getByRole('cell')).toHaveText(['$130.000', '$112.300']);
+  await expect(confirm.getByRole('row', { name: /deuda/i }).getByRole('cell')).toHaveText(['$1.000.000', '$980.000']);
+  await confirm.getByRole('button', { name: 'Sí, cuadrar la compra' }).click();
+
+  await expectStatement(page, december, [
+    ['Cuotas del mes', '$100.000'],
+    ['Intereses', '$7.300'],
+    ['Comisiones', '$5.000'],
+    ['Pago mínimo', '$112.300'],
+    ['Pago total', '$992.300'],
+  ]);
+  await expect(card.getByText('Cuadrada con el extracto el 1 dic', { exact: true })).toBeVisible();
+  await expect(card.getByText('Debes en total $980.000', { exact: true })).toBeVisible();
+  await expectNoViolations(page, consoleErrors);
+  // No mueve plata.
+  await expectBalance(page, '$ 5.000.000', '$ 4.887.700');
+
+  // Quitar el ajuste deja todo como estaba.
+  await page.goto('programados/?tipo=tarjetas');
+  await card.getByRole('button', { name: 'Quitar ajuste: Avance a cuenta' }).click();
+  await card.getByRole('button', { name: 'Sí, quitar ajuste' }).click();
+  await expectStatement(page, december, before);
+  await expect(card.getByText(/^Cuadrada con el extracto/)).toHaveCount(0);
+  await expect(card.getByText('cuota 1 de 8 · $125.000 el 18 dic', { exact: true })).toBeVisible();
+  await expectNoViolations(page, consoleErrors);
+  await expectBalance(page, '$ 5.000.000', '$ 4.870.000');
+});
+
 test('una dirección que no existe muestra la página 404, sin violaciones de CSP', async ({ page, baseURL }) => {
   const missingUrl = new URL('esta-pagina-no-existe/', baseURL).href;
   // Permitido solo esto: Chromium siempre avisa en consola cuando el propio documento responde 404.
