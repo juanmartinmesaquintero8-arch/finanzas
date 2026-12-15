@@ -518,6 +518,9 @@ test('cambiar el corte de una tarjeta con pagos: confirma el periodo nuevo y lo 
   await expect(confirm.getByText(/^Próximo extracto:/)).toHaveText('Próximo extracto: 29 nov 2026 – 5 ene 2027 (antes 29 nov – 28 dic). Se paga el 18 ene 2027.');
   await expectNoViolations(page, consoleErrors);
   await confirm.getByRole('button', { name: 'Sí, cambiar el corte' }).click();
+  // El formulario se cierra solo cuando el cambio quedó guardado.
+  await expect(page.getByRole('button', { name: 'Guardar cambios' })).toHaveCount(0);
+  await expect(confirm).toHaveCount(0);
 
   // El extracto ya cortado y pagado sigue igual, y la deuda también.
   await expectStatement(page, { due: '18 dic', period: '29 oct – 28 nov' }, [
