@@ -52,6 +52,8 @@ export interface StoredCreditCard {
   dueDay: number;
   /** Día de corte del extracto; ausente o null en tarjetas anteriores a esta opción. */
   cutDay?: number | null;
+  /** Días de corte que ya no rigen, cada uno con su último día (`YYYY-MM-DD`); ausente si el corte nunca cambió con pagos. */
+  cutHistory?: { until: string; cutDay: number }[];
   paymentAccountId: string;
   feeKind: 'NONE' | 'FIXED_MONTHLY' | 'ON_MOVEMENT';
   feeAmount: string | null;

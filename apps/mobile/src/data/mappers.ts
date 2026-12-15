@@ -136,11 +136,13 @@ export function toIncome(row: StoredScheduledIncome): ScheduledIncome {
 
 export function toStoredCreditCard(c: CreditCard): StoredCreditCard {
   const feeAmount = c.fee.kind === 'NONE' ? null : c.fee.amount;
+  const history = c.cutHistory.length > 0 ? { cutHistory: c.cutHistory.map((h) => ({ until: h.until.toISOString().slice(0, 10), cutDay: h.cutDay })) } : {};
   return {
     id: c.id,
     name: c.name,
     dueDay: c.dueDay,
     cutDay: c.cutDay ?? null,
+    ...history,
     paymentAccountId: c.paymentAccountId,
     feeKind: c.fee.kind,
     feeAmount: feeAmount?.amount.toString() ?? null,
@@ -163,6 +165,7 @@ export function toCreditCard(row: StoredCreditCard): CreditCard {
     name: row.name,
     dueDay: row.dueDay,
     cutDay: row.cutDay ?? undefined,
+    cutHistory: row.cutHistory?.map((h) => ({ until: parseDay(h.until), cutDay: h.cutDay })),
     paymentAccountId: row.paymentAccountId,
     fee: toCardFee(row),
     rate: row.rateBasis && row.ratePpm !== null ? InterestRate.create({ basis: row.rateBasis, ppm: row.ratePpm }) : undefined,

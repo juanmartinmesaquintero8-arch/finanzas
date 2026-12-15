@@ -1,6 +1,9 @@
 import {
   CardPurchase,
   CreditCard,
+  addDaysUTC,
+  firstBreakingPayment,
+  type CutInput,
   InterestRate,
   Money,
   TransactionFactory,
@@ -56,6 +59,9 @@ import {
   CARD_CHANGED,
   type CardStatementView,
   type CardView,
+  type CutChangePreviewResult,
+  type CutStatementView,
+  type MovedFeeView,
   type FeeImpact,
   type PayFeeInput,
   type PayInstallmentInput,
@@ -94,6 +100,10 @@ const BAD_PAYMENT_ID = 'No pudimos registrar el pago. Cierra el formulario y áb
 const OTHER_VALUES = 'Ya registraste un pago con otros valores. Cierra el formulario y revisa el historial de la tarjeta.';
 const NOTHING_TO_UNDO = 'Esta tarjeta no tiene pagos para deshacer.';
 const CUT_LOCKED = 'Esta tarjeta ya tiene pagos con el pago único. Para cambiar el día de corte, primero deshazlos con «Deshacer último pago de la tarjeta».';
+const CUT_REMOVAL_LOCKED = 'Esta tarjeta ya tiene pagos con el pago único. Para quitar el día de corte, primero deshazlos con «Deshacer último pago de la tarjeta».';
+/** El corte nuevo descuadraría este pago (y los que siguen): hay que deshacerlos antes. */
+const cutBreaksPayment = (payment: CardPayment, today: string): string =>
+  `Con el corte nuevo, el pago del ${formatDueDate(isoDay(payment.paidOn), today)} ya no cuadra. Para cambiarlo, primero deshaz los pagos hasta ese con «Deshacer último pago de la tarjeta».`;
 /** El id del pago lo crea el cliente; con él, `pt-<id>-<nn>` siempre cabe en un id válido de movimiento. */
 const PAYMENT_ID = new RegExp(`^[A-Za-z0-9_-]{1,${MAX_CARD_ID}}$`);
 const LOCKED_PURCHASE = 'Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría.';
@@ -395,6 +405,24 @@ function previousMonth(month: string): string {
 }
 
 
+/** El próximo extracto que aún no ha cortado (corta hoy o después), visto el día siguiente a su corte, sin más pagos. */
+function nextStatementOf(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], today: Date): CutStatementView {
+  const on = addDaysUTC(card.cuts!.cutOnOrAfter(today), 1);
+  const s = cardStatement(card, purchases, payments, on, CURRENCY);
+  return { from: isoDay(s.period!.from), to: isoDay(s.period!.to), dueDate: isoDay(s.dueDate), minimumPayment: s.minimumPayment.amount.toString() };
+}
+
+/** Cuotas de manejo del próximo año que siguen existiendo pero cambian de fecha con el corte nuevo. */
+function movedFees(before: CreditCard, after: CreditCard, purchases: readonly CardPurchase[], today: Date): MovedFeeView[] {
+  const until = parseDay(addMonthsISO(isoDay(today), 12));
+  const next = new Map(cardFeesDue(after, purchases, today, until).map((f) => [f.month, isoDay(f.dueDate)]));
+  return cardFeesDue(before, purchases, today, until).flatMap((fee) => {
+    const to = next.get(fee.month);
+    const from = isoDay(fee.dueDate);
+    return to !== undefined && to !== from ? [{ month: fee.month, from, to }] : [];
+  });
+}
+
 /** Fin del mes siguiente: hasta ahí se listan las cuotas de manejo pendientes. */
 function feeHorizon(today: string): Date {
   return parseDay(endOfMonthISO(addMonthsISO(today, 1)));
@@ -497,6 +525,56 @@ export class CardService {
     return this.compareFees(existing, purchases, after, purchases);
   }
 
+  /**
+   * Antes de cambiar el día de corte de una tarjeta con pagos: el próximo extracto con el corte de hoy y con el nuevo,
+   * cuánto cambia su pago mínimo y qué cuotas de manejo se mueven. `preview` null si el corte no cambia o no hay pagos.
+   * Si el cambio no se puede guardar, devuelve el mismo mensaje que daría guardar.
+   */
+  async cutChangePreview(cardId: string, input: CardInput): Promise<CutChangePreviewResult> {
+    try {
+      const existing = await this.requireCard(cardId);
+      const edited = this.buildCard(cardId, input, existing.feeStartMonth, existing.feesSettledThrough);
+      if (edited.cutDay === existing.cutDay || (await this.ctx.cardPayments.countByCard(cardId)) === 0) return { ok: true, preview: null };
+      const after = await this.withCutHistory(existing, edited);
+      const before = CreditCard.create({ ...after.toProps(), cutDay: existing.cutDay, cutHistory: existing.cutHistory });
+      const [purchases, payments] = await Promise.all([this.ctx.purchases.findByCard(cardId), this.ctx.cardPayments.findByCard(cardId)]);
+      const today = this.today();
+      const old = nextStatementOf(before, purchases, payments, today);
+      const next = nextStatementOf(after, purchases, payments, today);
+      return {
+        ok: true,
+        preview: {
+          before: old,
+          after: next,
+          minimumChange: (BigInt(next.minimumPayment) - BigInt(old.minimumPayment)).toString(),
+          movedFees: movedFees(before, after, purchases, today),
+          feeImpact: this.compareFees(before, purchases, after, purchases),
+        },
+      };
+    } catch (e) {
+      if (isExpected(e)) return { ok: false, error: toMessage(e) };
+      throw e;
+    }
+  }
+
+  /**
+   * La tarjeta editada con su historial de corte. Con pagos, un corte distinto rige desde hoy (lo ya cortado conserva
+   * el viejo) y solo si todos los pagos siguen cuadrando; quitarle o ponerle el corte no se puede.
+   */
+  private async withCutHistory(existing: CreditCard, edited: CreditCard): Promise<CreditCard> {
+    const keep = (): CreditCard => CreditCard.create({ ...edited.toProps(), cutHistory: edited.cutDay === undefined ? [] : existing.cutHistory });
+    if (edited.cutDay === existing.cutDay) return keep();
+    const payments = await this.ctx.cardPayments.findByCard(existing.id);
+    if (payments.length === 0) return keep();
+    if (edited.cutDay === undefined) throw new AppError(CUT_REMOVAL_LOCKED);
+    if (existing.cutDay === undefined) throw new AppError(CUT_LOCKED);
+    const today = this.today();
+    const changed = CreditCard.create({ ...edited.toProps(), cutDay: existing.cutDay, cutHistory: existing.cutHistory }).withCutDay(edited.cutDay, today);
+    const breaking = firstBreakingPayment(changed, await this.ctx.purchases.findByCard(existing.id), payments, today);
+    if (breaking) throw new AppError(cutBreaksPayment(breaking, isoDay(today)));
+    return changed;
+  }
+
   /** Qué cuotas de manejo sin pagar se perderían al borrar esta compra. */
   purchaseRemovalImpact(purchaseId: string): Promise<FeeImpact> {
     return this.purchaseImpact(purchaseId, () => null);
@@ -558,16 +636,16 @@ export class CardService {
   }
 
   /** El mes de facturación abierto hoy: el calendario sin corte; con corte, el ciclo que aún no ha cerrado. */
-  private currentMonth(cutDay?: number): string {
+  private currentMonth(cutDay?: CutInput): string {
     return billingMonthOf(parseDay(todayISO(this.ctx.now())), cutDay);
   }
 
   /** Una compra nueva en un mes ya cerrado no genera manejo (solo aplica si cobra por movimiento y ese mes no tenía compras). */
   private latePurchaseNotice(card: CreditCard, others: readonly CardPurchase[], purchase: CardPurchase): string | undefined {
     if (card.fee.kind !== 'ON_MOVEMENT' || card.feesSettledThrough === undefined) return undefined;
-    const month = billingMonthOf(purchase.purchaseDate, card.cutDay);
+    const month = billingMonthOf(purchase.purchaseDate, card.cuts);
     if (month > card.feesSettledThrough || month < card.feeStartMonth) return undefined;
-    return others.some((p) => billingMonthOf(p.purchaseDate, card.cutDay) === month) ? undefined : LATE_PURCHASE;
+    return others.some((p) => billingMonthOf(p.purchaseDate, card.cuts) === month) ? undefined : LATE_PURCHASE;
   }
 
   createCard(input: CardInput): Promise<ActionResult> {
@@ -583,10 +661,9 @@ export class CardService {
   updateCard(id: string, input: CardInput): Promise<ActionResult> {
     return writeAction(this.ctx, async () => {
       const existing = await this.requireCard(id);
-      const feeStart = nextFeeStart(existing, feeOf(input), this.currentMonth(input.cutDay));
-      const card = this.buildCard(id, input, feeStart, existing.feesSettledThrough);
-      // El corte fija el interés de cada cuota: cambiarlo descuadraría lo ya repartido en los pagos únicos.
-      if (card.cutDay !== existing.cutDay && (await this.ctx.cardPayments.countByCard(id)) > 0) throw new AppError(CUT_LOCKED);
+      // El corte fija el interés de cada cuota: con pagos, el nuevo rige desde hoy y lo ya cortado conserva el viejo.
+      const draft = await this.withCutHistory(existing, this.buildCard(id, input, existing.feeStartMonth, existing.feesSettledThrough));
+      const card = CreditCard.create({ ...draft.toProps(), feeStartMonth: nextFeeStart(existing, feeOf(input), this.currentMonth(draft.cuts)) });
       await this.assertAccount(input.paymentAccountId);
       await this.ctx.cards.save(card);
     });
@@ -631,7 +708,7 @@ export class CardService {
       const purchase = buildPurchase(id, { ...input, commission }, this.termsOf(card), agreedOf(existing));
       const others = (await this.ctx.purchases.findByCard(card.id)).filter((p) => p.id !== id);
       await this.ctx.purchases.save(purchase);
-      return billingMonthOf(purchase.purchaseDate, card.cutDay) === billingMonthOf(existing.purchaseDate, card.cutDay) ? undefined : this.latePurchaseNotice(card, others, purchase);
+      return billingMonthOf(purchase.purchaseDate, card.cuts) === billingMonthOf(existing.purchaseDate, card.cuts) ? undefined : this.latePurchaseNotice(card, others, purchase);
     });
   }
 
