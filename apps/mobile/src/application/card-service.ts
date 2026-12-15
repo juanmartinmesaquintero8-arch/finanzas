@@ -968,7 +968,8 @@ export class CardService {
   }
 
   /**
-   * Movimientos de un pago único: por cada compra, el capital con su adelanto (con su categoría), el interés y la comisión;
+   * Movimientos de un pago único: por cada compra, todo su capital (lo debido, lo del pago siguiente y lo que baja sus
+   * cuotas, con su categoría), el interés y la comisión;
    * luego cada cuota de manejo. Juntos suman exactamente el pago. Los de valor cero no se crean. Ids `pt-<pago>-<nn>` en ese orden.
    */
   private cardPaymentMovements(card: CreditCard, purchases: readonly CardPurchase[], preview: PaymentPreview, paymentId: string, accountId: string, date: Date): Transaction[] {

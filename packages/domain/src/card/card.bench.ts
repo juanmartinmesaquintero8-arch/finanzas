@@ -78,3 +78,18 @@ describe.each([
     maxPayment(card, purchases, payments, ON, 'COP', snapshot);
   });
 });
+
+// Pagar el máximo reparte en todas las compras: su costo debe crecer en línea con ellas, no al cuadrado.
+describe.each([
+  ['1.000 compras', purchasesOf(1_000)],
+  ['2.000 compras', purchasesOf(2_000)],
+  ['4.000 compras', purchasesOf(4_000)],
+])('desglose del pago máximo con %s', (_, purchases) => {
+  const none: CardPayment[] = [];
+  const snapshot = cardSnapshot(card, purchases, none, ON);
+  const max = maxPayment(card, purchases, none, ON, 'COP', snapshot);
+
+  bench('desglose del pago máximo', () => {
+    paymentPreview(card, purchases, none, ON, max, snapshot);
+  });
+});

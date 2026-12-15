@@ -83,7 +83,10 @@ export function allocatePayment(due: readonly DueItem[], amount: Money, options:
     const prev = out.get(key);
     out.set(key, { kind: 'COMMISSION', purchaseId, amount: prev?.kind === 'COMMISSION' ? prev.amount.add(part) : part });
   };
+  // La última cuota de cada compra que recibe algo de este pago: así el paso 4 no recorre todo el reparto por compra.
+  const lastNumber = new Map<string, number>();
   const addInstallment = (purchaseId: string, number: number, interest: Money, capital: Money): void => {
+    if (number > (lastNumber.get(purchaseId) ?? 0)) lastNumber.set(purchaseId, number);
     const key = `I:${purchaseId}:${number}`;
     const prev = out.get(key);
     const base = prev?.kind === 'INSTALLMENT' ? prev : { interest: zero, capital: zero };
@@ -136,11 +139,9 @@ export function allocatePayment(due: readonly DueItem[], amount: Money, options:
   for (const b of [...options.purchases].sort(byPurchase)) {
     if (rest === 0n) break;
     const id = b.purchase.id;
-    const mine = (): number[] =>
-      [...out.values()].flatMap((a) => (a.kind === 'INSTALLMENT' && a.purchaseId === id ? [a.number] : []));
     // Lo que no se puede bajar: hasta la última cuota ya tocada o con interés ya fijado por pagar.
     const fixed = b.advanceRows.filter((r) => r.fixedInterest.isPositive()).map((r) => r.number);
-    const lower = new Set(rowsToLower(b.schedule, [...mine(), ...fixed]).map((r) => r.number));
+    const lower = new Set(rowsToLower(b.schedule, [lastNumber.get(id) ?? 0, ...fixed]).map((r) => r.number));
     for (const r of b.advanceRows) {
       if (rest === 0n) break;
       if (!lower.has(r.number)) pay(b, r);
@@ -225,10 +226,18 @@ export function paymentPreview(
   }
 
   // Cómo quedan las cuotas que baja la plata de más: el mismo recálculo con que se leerá el pago guardado.
+  const balanceOf = new Map(balances.map((b) => [b.purchase.id, b]));
+  const numbersOf = new Map<string, number[]>();
+  for (const a of allocations) {
+    if (a.kind !== 'INSTALLMENT') continue;
+    const list = numbersOf.get(a.purchaseId);
+    if (list) list.push(a.number);
+    else numbersOf.set(a.purchaseId, [a.number]);
+  }
   for (const e of byPurchase.values()) {
     if (!e.extra.isPositive()) continue;
-    const b = balances.find((x) => x.purchase.id === e.purchaseId)!;
-    const numbers = allocations.flatMap((a) => (a.kind === 'INSTALLMENT' && a.purchaseId === e.purchaseId ? [a.number] : []));
+    const b = balanceOf.get(e.purchaseId)!;
+    const numbers = numbersOf.get(e.purchaseId) ?? [];
     const old = rowsToLower(b.schedule, numbers).map((r) => r.capitalDue.amount);
     const next = lowerCapitals(old, old.reduce((x, y) => x + y, 0n) - e.extra.amount);
     e.lowered = { count: next.length, amount: Money.of(next[0] ?? 0n, currency) };
