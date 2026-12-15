@@ -331,5 +331,5 @@ describe('propiedades del reparto (simulación con generador fijo)', () => {
     expect(extras).toBeGreaterThan(10);
     expect(lateFirstWithoutCut).toBeGreaterThan(0);
     expect(inheritedPaid).toBeGreaterThan(0);
-  });
+  }, 20_000); // Tarda unos 3 s; con la máquina ocupada pasó de los 5 s por defecto.
 });

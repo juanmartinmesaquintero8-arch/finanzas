@@ -11,7 +11,7 @@ import { CardFee, CreditCard } from './credit-card';
 import { firstBreakingPayment } from './cut-change';
 import { fixedCut } from './cut-schedule';
 import { firstDueDateFor } from './installments';
-import { paymentPreview } from './payment-allocation';
+import { extraModeFor, paymentPreview } from './payment-allocation';
 import { purchaseSchedule } from './purchase-schedule';
 import { StatementAdjustment } from './statement-adjustment';
 
@@ -60,7 +60,27 @@ function payOn(card: CreditCard, purchases: readonly CardPurchase[], payments: C
   if (amount <= 0n) return;
   const { allocations } = paymentPreview(card, purchases, payments, on, cop(amount));
   const seq = payments.length + 1;
-  payments.push(createCardPayment({ id: `x${seq}`, cardId: 'c1', seq, paidOn: on, fromAccountId: 'a1', total: cop(amount), allocations, transactionIds: [] }));
+  payments.push(createCardPayment({ id: `x${seq}`, cardId: 'c1', seq, paidOn: on, fromAccountId: 'a1', total: cop(amount), allocations, transactionIds: [], ...extraModeFor(allocations) }));
+}
+
+/**
+ * A veces, un pago guardado a mano con solo plata de más (1 peso de capital) en una compra que aún debe, con el modo de
+ * las versiones anteriores (acortar o bajar cuotas). Si con el corte de siempre no se puede abrir, no se guarda.
+ */
+function maybeHandExtra(r: FixedRandom, card: CreditCard, purchases: readonly CardPurchase[], payments: CardPayment[], on: Date, tally: { handExtra: number }): void {
+  if (r.next(4n) !== 0n) return;
+  const owing = purchases.filter((p) => !p.isClosed && purchaseSchedule(p, payments, card.cuts, on, card.dueDay).reduce((sum, row) => sum + row.capitalDue.amount - row.capitalPaid.amount, 0n) >= 2n);
+  if (owing.length === 0) return;
+  const target = r.pick(owing);
+  const seq = payments.length + 1;
+  const extraMode = r.pick(['SHORTEN', 'LOWER'] as const);
+  payments.push(createCardPayment({ id: `h${seq}`, cardId: 'c1', seq, paidOn: on, fromAccountId: 'a1', total: cop(1n), allocations: [{ kind: 'EXTRA', purchaseId: target.id, capital: cop(1n) }], transactionIds: [], extraMode }));
+  try {
+    load(card, purchases, payments, on);
+    tally.handExtra++;
+  } catch {
+    payments.pop();
+  }
 }
 
 /** Ajuste al azar, como si se copiara del extracto de la próxima fecha de pago. */
@@ -75,7 +95,7 @@ function randomAdjustment(r: FixedRandom, card: CreditCard, on: Date, afterSeq: 
 }
 
 /** Pagos al azar y, a veces, una compra cuadrada con el extracto en medio. Devuelve las compras como quedaron. */
-function history(r: FixedRandom, card: CreditCard, start: CardPurchase[], payments: CardPayment[]): { purchases: CardPurchase[]; last: Date } {
+function history(r: FixedRandom, card: CreditCard, start: CardPurchase[], payments: CardPayment[], tally: { handExtra: number }): { purchases: CardPurchase[]; last: Date } {
   let purchases = start;
   let on = new Date(Date.UTC(2026, 1, 1));
   const adjustAt = r.next(2n) === 0n ? Number(r.next(5n)) : -1;
@@ -91,6 +111,7 @@ function history(r: FixedRandom, card: CreditCard, start: CardPurchase[], paymen
     }
     const statement = cardStatement(card, purchases, payments, on);
     if (statement.totalPayment.amount > 0n) payOn(card, purchases, payments, on, randomPaymentAmount(r, statement.minimumPayment.amount, statement.totalPayment.amount));
+    maybeHandExtra(r, card, purchases, payments, on, tally);
   }
   return { purchases, last: on };
 }
@@ -120,20 +141,22 @@ function load(card: CreditCard, purchases: readonly CardPurchase[], payments: re
 
 describe('propiedades de cambiar el día de corte de una tarjeta con pagos', () => {
   const r = fixedRandom(424242n);
-  const tally = { cases: 0, refused: 0, withPayments: 0, adjusted: 0, earlierCut: 0, endOfMonth: 0 };
+  const tally = { cases: 0, refused: 0, withPayments: 0, adjusted: 0, earlierCut: 0, endOfMonth: 0, handExtra: 0, bankExtra: 0 };
 
   afterAll(() => {
     // Casi todos los cambios deben pasar: un test que rechaza todo sería verde sin probar nada.
-    console.info(`cambio de corte: ${tally.cases} casos, ${tally.withPayments} con pagos, ${tally.adjusted} con compra cuadrada, ${tally.earlierCut} a un corte más temprano, ${tally.endOfMonth} con pago del 29 al 31, ${tally.refused} rechazados`);
+    console.info(`cambio de corte: ${tally.cases} casos, ${tally.withPayments} con pagos, ${tally.adjusted} con compra cuadrada, ${tally.earlierCut} a un corte más temprano, ${tally.endOfMonth} con pago del 29 al 31, ${tally.bankExtra} con plata de más del reparto, ${tally.handExtra} pagos de 1 peso de más a mano, ${tally.refused} rechazados`);
     expect(tally.cases).toBe(600);
     expect(tally.refused).toBeLessThan(tally.cases / 10);
     expect(tally.endOfMonth).toBeGreaterThan(150);
+    expect(tally.bankExtra).toBeGreaterThan(50);
+    expect(tally.handExtra).toBeGreaterThan(50);
   });
 
   it.each(Array.from({ length: 600 }, (_, i) => i))('escenario %i', () => {
     const { card, purchases: start } = randomCard(r);
     const payments: CardPayment[] = [];
-    const { purchases, last } = history(r, card, start, payments);
+    const { purchases, last } = history(r, card, start, payments, tally);
     const change = changeDay(r, card, last);
     const newCut = otherDay(r, card.dueDay, card.cutDay!);
     const after = card.withCutDay(newCut, change);
@@ -142,6 +165,7 @@ describe('propiedades de cambiar el día de corte de una tarjeta con pagos', () 
     if (purchases.some((p) => p.adjustment)) tally.adjusted++;
     if (newCut < card.cutDay!) tally.earlierCut++;
     if (card.dueDay >= 29) tally.endOfMonth++;
+    if (payments.some((p) => p.extraMode !== undefined && p.id.startsWith('x'))) tally.bankExtra++;
 
     const breaking = firstBreakingPayment(after, purchases, payments, change);
     if (breaking) {
