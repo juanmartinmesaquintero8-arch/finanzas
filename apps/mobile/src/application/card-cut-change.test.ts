@@ -102,6 +102,21 @@ describe('cambiar el día de corte de una tarjeta con pagos', () => {
     expect((await card()).statement?.minimumPayment).toBe(after.minimumPayment);
   });
 
+  it('mover el corte no crea ni quita cuotas de manejo: solo cambia cuándo se pagan', async () => {
+    await cardWithPayments();
+    const later = await s.cards.cutChangePreview(cardId, cardInput({ cutDay: 28 }));
+    if (!later.ok || !later.preview) throw new Error('Se esperaba una vista previa');
+    expect(later.preview.feeImpact).toMatchObject({ lostCount: 0, changedCount: 0 });
+    expect(later.preview.feeImpact.newCount).toBeUndefined();
+
+    expect(await s.cards.updateCard(cardId, cardInput({ cutDay: 28 }))).toEqual({ ok: true });
+    now = at('2026-12-17');
+    const earlier = await s.cards.cutChangePreview(cardId, cardInput({ cutDay: 10 }));
+    if (!earlier.ok || !earlier.preview) throw new Error('Se esperaba una vista previa');
+    expect(earlier.preview.feeImpact).toMatchObject({ lostCount: 0, changedCount: 0 });
+    expect(earlier.preview.feeImpact.newCount).toBeUndefined();
+  });
+
   it('sin cambio de corte, o sin pagos, no hay nada que confirmar aquí', async () => {
     expect(await s.cards.createCard(cardInput())).toEqual({ ok: true });
     cardId = (await s.cards.list())[0]!.id;

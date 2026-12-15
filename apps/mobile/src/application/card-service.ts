@@ -548,7 +548,7 @@ export class CardService {
           after: next,
           minimumChange: (BigInt(next.minimumPayment) - BigInt(old.minimumPayment)).toString(),
           movedFees: movedFees(before, after, purchases, today),
-          feeImpact: this.compareFees(before, purchases, after, purchases),
+          feeImpact: this.compareFees(before, purchases, after, purchases, true),
         },
       };
     } catch (e) {
@@ -600,19 +600,29 @@ export class CardService {
     return this.compareFees(card, all, card, after);
   }
 
-  private compareFees(before: CreditCard, beforePurchases: readonly CardPurchase[], after: CreditCard, afterPurchases: readonly CardPurchase[]): FeeImpact {
+  /**
+   * Qué cuotas de manejo se pierden, cambian, se mueven o aparecen hasta el horizonte. `sameMonths`: el cambio de corte
+   * con pagos (`withCutHistory`) no crea ni quita meses de manejo; si uno cruza el horizonte solo cambió de fecha.
+   */
+  private compareFees(before: CreditCard, beforePurchases: readonly CardPurchase[], after: CreditCard, afterPurchases: readonly CardPurchase[], sameMonths = false): FeeImpact {
     const horizon = feeHorizon(todayISO(this.ctx.now()));
     const next = new Map(cardFeesDue(after, afterPurchases, BEGINNING, horizon).map((f) => [f.month, { amount: f.amount.amount, dueDate: isoDay(f.dueDate) }]));
     const cutChanged = before.cutDay !== after.cutDay;
+    const previous = cardFeesDue(before, beforePurchases, BEGINNING, horizon);
+    // Se compara solo hasta el último mes que ambas listas alcanzan.
+    const reach = (months: Iterable<string>) => [...months].reduce((last, m) => (m > last ? m : last), '');
+    const lastAfter = sameMonths ? reach(next.keys()) : '9999-12';
+    const lastBefore = sameMonths ? reach(previous.map((f) => f.month)) : '9999-12';
     let lostCount = 0;
     let lostAmount = 0n;
     let changedCount = 0;
     let movedCount = 0;
     const seen = new Set<string>();
-    for (const fee of cardFeesDue(before, beforePurchases, BEGINNING, horizon)) {
+    for (const fee of previous) {
       seen.add(fee.month);
       const upcoming = next.get(fee.month);
       if (upcoming === undefined) {
+        if (fee.month > lastAfter) continue;
         lostCount += 1;
         lostAmount += fee.amount.amount;
       } else if (upcoming.amount !== fee.amount.amount) changedCount += 1;
@@ -623,7 +633,7 @@ export class CardService {
     let newCount = 0;
     let newAmount = 0n;
     for (const [month, upcoming] of next) {
-      if (seen.has(month)) continue;
+      if (seen.has(month) || month > lastBefore) continue;
       newCount += 1;
       newAmount += upcoming.amount;
     }
