@@ -147,9 +147,18 @@ function toCardPaymentRow(p: CardPayment) {
   };
 }
 
+/**
+ * La versión que se escribe: v8 solo si alguna tarjeta trae historial del corte. Sin él el formato es igual al de v7,
+ * y escribirla como v7 deja que la versión publicada antes (que lee hasta v7) la restaure.
+ */
+function versionFor(snapshot: LedgerWrite): number {
+  const anyHistory = (snapshot.creditCards ?? []).some((c) => (c.cutHistory ?? []).length > 0);
+  return anyHistory ? BACKUP_VERSION : CUT_HISTORY_SINCE - 1;
+}
+
 export function serializeBackup(snapshot: LedgerWrite, exportedAt: Date): string {
   const file: BackupFile = {
-    version: BACKUP_VERSION,
+    version: versionFor(snapshot),
     exportedAt: exportedAt.toISOString(),
     accounts: snapshot.accounts.map(toAccountView),
     transactions: snapshot.transactions.map(toTransactionView),

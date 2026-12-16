@@ -147,4 +147,25 @@ describe('ida y vuelta con los servicios reales', () => {
     const saved = JSON.parse((await s.backup.create()).text);
     expect('cutHistory' in saved.creditCards[0]).toBe(false);
   });
+
+  it('sin historial en ninguna tarjeta la copia sale como v7 (la versión publicada la puede restaurar); con historial, v8', async () => {
+    await s.accounts.create({ name: 'Banco', type: 'BANK', initialBalance: '5000000' });
+    const accountId = (await s.accounts.list())[0]!.id;
+    const input = { name: 'Visa', dueDay: 15, cutDay: 1, paymentAccountId: accountId, feeKind: 'NONE' as const };
+    await s.cards.createCard(input);
+    const cardId = (await s.cards.list())[0]!.id;
+    const plain = (await s.backup.create()).text;
+    expect(JSON.parse(plain).version).toBe(7);
+    expect(parseBackup(plain).ok).toBe(true);
+
+    await s.cards.addPurchase({ cardId, description: 'Nevera', amount: '1200000', installments: 12, purchaseDate: '2026-09-02', firstDueDate: '2026-10-15' });
+    now = at('2026-10-15');
+    const minimum = (await s.cards.list())[0]!.statement!.minimumPayment;
+    expect(await s.cards.payCard(cardId, { paymentId: 'pago-1', amount: minimum, paidOn: '2026-10-15', fromAccountId: accountId })).toEqual({ ok: true });
+    now = at('2026-10-20');
+    expect(await s.cards.updateCard(cardId, { ...input, cutDay: 28 })).toEqual({ ok: true });
+    const withHistory = (await s.backup.create()).text;
+    expect(JSON.parse(withHistory).version).toBe(8);
+    expect(parseBackup(withHistory).ok).toBe(true);
+  });
 });

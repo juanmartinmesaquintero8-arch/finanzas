@@ -67,7 +67,7 @@ describe('copia v2: ingresos programados', () => {
     const { text, problem } = await s.backup.create();
     expect(problem).toBeNull();
     const file = JSON.parse(text);
-    expect(file.version).toBe(BACKUP_VERSION);
+    expect(file.version).toBe(7); // Sin historial del corte, la copia sale como v7.
     expect(file.scheduledIncomes).toHaveLength(1);
 
     const otherName = `bk2-otro-${Math.random()}`;

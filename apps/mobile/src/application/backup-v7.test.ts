@@ -159,7 +159,7 @@ describe('ida y vuelta con los servicios reales', () => {
     const { text, problem } = await s.backup.create();
     expect(problem).toBeNull();
     const saved = JSON.parse(text);
-    expect(saved.version).toBe(8);
+    expect(saved.version).toBe(7);
     expect(saved.cardPurchases[0].adjustment).toEqual(adjustment());
 
     const otherName = `bk7-otro-${Math.random()}`;

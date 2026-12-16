@@ -57,7 +57,7 @@ describe('copia v4: día de corte', () => {
     const { text, problem } = await s.backup.create();
     expect(problem).toBeNull();
     const saved = JSON.parse(text);
-    expect(saved.version).toBe(8);
+    expect(saved.version).toBe(7);
     expect(saved.creditCards.map((c: { name: string; cutDay: number | null }) => [c.name, c.cutDay]).sort()).toEqual([
       ['Con corte', 10],
       ['Sin corte', null],

@@ -81,7 +81,7 @@ describe('copia v3: tarjetas y compras', () => {
 
     const { text, problem } = await s.backup.create();
     expect(problem).toBeNull();
-    expect(JSON.parse(text).version).toBe(8);
+    expect(JSON.parse(text).version).toBe(7);
 
     const otherName = `bk3-otro-${Math.random()}`;
     const otherDb = await openFinanzasDb(otherName);

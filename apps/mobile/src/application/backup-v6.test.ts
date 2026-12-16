@@ -226,7 +226,7 @@ describe('ida y vuelta con los servicios reales', () => {
       expect((await db.getAllKeys('transactions'))).toEqual(['pt-pago-1-01']);
     });
     const saved = JSON.parse(text);
-    expect(saved.version).toBe(8);
+    expect(saved.version).toBe(7);
     expect(Object.keys(saved.cardPurchases[0]).at(-1)).toBe('commission');
     expect(saved.cardPurchases[0].commission).toEqual(cop('5000'));
     expect(saved.cardPayments[0].allocations).toEqual([{ kind: 'COMMISSION', purchaseId: saved.cardPurchases[0].id, amount: cop('3000') }]);

@@ -46,7 +46,7 @@ describe('copia de seguridad: exportar', () => {
     await seed(s);
     const { text, exportedAt, fileName } = await s.backup.create();
     const file = JSON.parse(text);
-    expect(file).toMatchObject({ version: BACKUP_VERSION, exportedAt: NOW.toISOString() });
+    expect(file).toMatchObject({ version: 7, exportedAt: NOW.toISOString() });
     expect(Object.keys(file)).toEqual(expect.arrayContaining(['version', 'exportedAt', 'accounts', 'transactions', 'scheduledExpenses']));
     expect(file.accounts).toHaveLength(2);
     expect(file.transactions).toHaveLength(2);
