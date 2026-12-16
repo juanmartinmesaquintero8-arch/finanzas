@@ -101,7 +101,8 @@ describe('cambiar el corte de 1 a 28 en una tarjeta con pagos', () => {
 
   it('el ciclo de una fecha sale de los cortes de cada momento', () => {
     expect(billingMonthOf(d('2026-11-20'), after.cuts)).toBe('2026-12');
-    expect(billingMonthOf(d('2026-12-20'), after.cuts)).toBe('2026-12');
+    // El extracto de transición (2 dic–28 dic) no tiene cuota propia: lo que entra en él cuenta para enero.
+    expect(billingMonthOf(d('2026-12-20'), after.cuts)).toBe('2027-01');
     expect(billingMonthOf(d('2026-12-29'), after.cuts)).toBe('2027-01');
   });
 

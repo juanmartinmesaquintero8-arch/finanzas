@@ -52,7 +52,7 @@ solo cambia cuándo se paga:
 Con manejo **por movimiento** la cuota de un mes depende de que haya compras en su ciclo. Al cambiar el corte los
 ciclos cambian, así que un mes puede quedar con compras o sin ellas y su cuota aparecer o desaparecer. Lo que no
 cambia nunca es un extracto que ya cortó: no gana ni pierde una cuota de manejo, tampoco por una compra registrada
-después.
+después. Una compra que entra en un extracto de transición sin cuota propia cuenta para el mes siguiente.
 
 ## 5. Lo que ve el dueño
 

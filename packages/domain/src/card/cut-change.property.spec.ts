@@ -141,17 +141,18 @@ function load(card: CreditCard, purchases: readonly CardPurchase[], payments: re
 
 describe('propiedades de cambiar el día de corte de una tarjeta con pagos', () => {
   const r = fixedRandom(424242n);
-  const tally = { cases: 0, refused: 0, withPayments: 0, adjusted: 0, earlierCut: 0, endOfMonth: 0, handExtra: 0, bankExtra: 0, multi: 0, earlierChanges: 0 };
+  const tally = { cases: 0, refused: 0, withPayments: 0, adjusted: 0, earlierCut: 0, endOfMonth: 0, handExtra: 0, bankExtra: 0, multi: 0, earlierChanges: 0, newFee: 0 };
 
   afterAll(() => {
     // Casi todos los cambios deben pasar: un test que rechaza todo sería verde sin probar nada.
-    console.info(`cambio de corte: ${tally.cases} casos, ${tally.withPayments} con pagos, ${tally.adjusted} con compra cuadrada, ${tally.earlierCut} a un corte más temprano, ${tally.endOfMonth} con pago del 29 al 31, ${tally.bankExtra} con plata de más del reparto, ${tally.handExtra} pagos de 1 peso de más a mano, ${tally.multi} con cambios anteriores (${tally.earlierChanges}), ${tally.refused} rechazados`);
+    console.info(`cambio de corte: ${tally.cases} casos, ${tally.withPayments} con pagos, ${tally.adjusted} con compra cuadrada, ${tally.earlierCut} a un corte más temprano, ${tally.endOfMonth} con pago del 29 al 31, ${tally.bankExtra} con plata de más del reparto, ${tally.handExtra} pagos de 1 peso de más a mano, ${tally.multi} con cambios anteriores (${tally.earlierChanges}), ${tally.newFee} cuotas por una compra nueva, ${tally.refused} rechazados`);
     expect(tally.cases).toBe(600);
     expect(tally.refused).toBeLessThan(tally.cases / 10);
     expect(tally.endOfMonth).toBeGreaterThan(150);
     expect(tally.bankExtra).toBeGreaterThan(50);
     expect(tally.handExtra).toBeGreaterThan(50);
     expect(tally.multi).toBeGreaterThan(200);
+    expect(tally.newFee).toBeGreaterThan(30);
   });
 
   it.each(Array.from({ length: 600 }, (_, i) => i))('escenario %i', () => {
@@ -246,6 +247,16 @@ describe('propiedades de cambiar el día de corte de una tarjeta con pagos', () 
     expect(new Set(fees.map((f) => f.month)).size).toBe(fees.length);
     const pastOf = (list: typeof fees) => list.filter((f) => f.dueDate.getTime() < change.getTime()).map((f) => [f.month, iso(f.dueDate)]);
     expect(pastOf(fees)).toEqual(pastOf(cardFeesDue(card, purchases, BEGINNING, horizon)));
+
+    // Una compra nueva después del cambio nunca agrega una cuota de manejo a un extracto que ya cortó ese día.
+    const bought = addDaysUTC(change, Number(r.next(60n)));
+    const extra = CardPurchase.create({ id: 'nueva', cardId: 'c1', description: 'Compra', amount: cop(50_000n), installments: 1, monthlyRatePpm: 0, purchaseDate: bought, firstDueDate: firstDueDateFor(bought, after.dueDay, after.cuts), paidInstallments: 0 });
+    const without = new Set(fees.map((f) => f.month));
+    for (const fee of cardFeesDue(after, [...purchases, extra], BEGINNING, horizon)) {
+      if (without.has(fee.month)) continue;
+      if (after.fee.kind === 'ON_MOVEMENT') tally.newFee++;
+      expect(after.cuts!.cutForDue(fee.dueDate).getTime()).toBeGreaterThanOrEqual(bought.getTime());
+    }
 
     // Y la tarjeta sigue funcionando: un pago más con el corte nuevo.
     const next = addDaysUTC(change.getTime() < last.getTime() ? last : change, Number(r.next(40n)));
