@@ -1,6 +1,10 @@
 /**
  * Copia congelada del reparto de la versión puente (main 40d5b34), solo para pruebas: genera los pagos tal como los
  * guardaba esa versión, para comprobar que el código de hoy los lee con las mismas cifras. No se usa en la app.
+ *
+ * Solo congela el reparto: `snapshotFor`, `compareDue` y `beyondDue` se importan del código de hoy. Para tarjetas sin
+ * historial del corte dan lo mismo que en esa versión, por eso la huella de la prueba sirve; si eso cambiara, habría
+ * que congelarlas también.
  */
 import { Money } from '../money/money';
 import { assertDomain } from '../shared/domain-validation.error';

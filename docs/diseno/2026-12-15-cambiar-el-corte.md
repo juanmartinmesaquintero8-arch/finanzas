@@ -42,12 +42,17 @@ periodo, y el de transición empieza después de ellos.
 ## 4. Cuotas de manejo
 
 Una cuota por mes calendario, que se cobra en el primer extracto que corta desde el día 1 de ese mes. Con un solo
-día de corte esto es lo mismo de siempre. Al cambiar el corte no aparece ni se pierde ningún mes; solo cambia
-cuándo se paga:
+día de corte esto es lo mismo de siempre. Con manejo fijo, al cambiar el corte no aparece ni se pierde ningún mes;
+solo cambia cuándo se paga:
 
 - **Corte más temprano** (28 → 5): sale un extracto largo con **dos** cuotas de manejo juntas (por ejemplo
   $36.000 en vez de $18.000). No es un cobro de más: la cuota del mes siguiente se adelanta.
 - **Corte más tarde** (1 → 28): sale un extracto corto **sin** cuota propia; esa cuota pasa al extracto siguiente.
+
+Con manejo **por movimiento** la cuota de un mes depende de que haya compras en su ciclo. Al cambiar el corte los
+ciclos cambian, así que un mes puede quedar con compras o sin ellas y su cuota aparecer o desaparecer. Lo que no
+cambia nunca es un extracto que ya cortó: no gana ni pierde una cuota de manejo, tampoco por una compra registrada
+después.
 
 ## 5. Lo que ve el dueño
 
@@ -73,8 +78,13 @@ corte nuevo, algunos pagos pueden dejar de cuadrar y la tarjeta podría no abrir
 con un interruptor (`CUT_CHANGE_WITH_PAYMENTS` en `apps/mobile/src/application/cut-change-switch.ts`):
 
 1. **Primero, apagado.** El cambio de corte con pagos se niega como siempre («primero deshazlos»), pero la app ya
-   lee, conserva y copia (copia de seguridad v8) el historial.
+   lee, conserva y copia el historial.
 2. **Después, encendido**, en un cambio aparte de una sola línea.
+
+**Copias de seguridad.** Si ninguna tarjeta tiene historial del corte, la copia se escribe como **v7**, el mismo
+formato de antes, y la versión publicada antes de la apagada la puede restaurar. Solo cuando alguna tarjeta tiene
+historial sale como **v8**; esa copia solo la restauran la versión apagada y la encendida (las anteriores la
+rechazan como «versión más nueva», sin tocar nada).
 
 Volver de la versión encendida a la apagada es seguro: la apagada entiende el historial y la tarjeta se ve igual.
 Lo que no se debe hacer es volver a una versión anterior a la apagada después de haber cambiado un corte. Si
