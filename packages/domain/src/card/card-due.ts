@@ -5,7 +5,7 @@ import { assertDomain } from '../shared/domain-validation.error';
 import { isBilled, nextPaymentDate } from './billing-cycle';
 import { CardPayment } from './card-payment';
 import { CardPurchase } from './card-purchase';
-import { cardFeesDue, commissionCommitment, monthInWords } from './card-commitments';
+import { cardFeesDue, cardLine, commissionCommitment, monthInWords } from './card-commitments';
 import { commissionLeft, commissionParts } from './commission';
 import { CreditCard, YearMonth } from './credit-card';
 import type { CutInput } from './cut-schedule';
@@ -301,27 +301,15 @@ export function cardCommitmentsWithPayments(
     const last = schedule[schedule.length - 1]?.number ?? purchase.installments;
     for (const row of schedule) {
       if (row.dueDate.getTime() > toTime || row.remaining.isZero()) continue;
-      out.push({
-        scheduledExpenseId: purchase.id,
-        kind: 'CARD_INSTALLMENT',
-        description: `${purchase.description} (${installmentLabel(purchase, row.number, last)})`,
-        accountId: card.paymentAccountId,
-        date: clamp(row.dueDate),
-        amount: row.remaining,
-      });
+      const base = { scheduledExpenseId: purchase.id, kind: 'CARD_INSTALLMENT', description: `${purchase.description} (${installmentLabel(purchase, row.number, last)})`, accountId: card.paymentAccountId, amount: row.remaining } as const;
+      out.push(cardLine(base, card.id, 'INSTALLMENT', row.dueDate, clamp(row.dueDate), row.interestDue.subtract(row.interestPaid)));
     }
   }
 
   for (const card of cards) {
     for (const fee of feesOwed(card, purchases, cardsById.get(card.id)!.own, to)) {
-      out.push({
-        scheduledExpenseId: card.id,
-        kind: 'CARD_FEE',
-        description: `Manejo ${card.name} (${monthInWords(fee.month)})`,
-        accountId: card.paymentAccountId,
-        date: clamp(fee.dueDate),
-        amount: fee.amount,
-      });
+      const base = { scheduledExpenseId: card.id, kind: 'CARD_FEE', description: `Manejo ${card.name} (${monthInWords(fee.month)})`, accountId: card.paymentAccountId, amount: fee.amount } as const;
+      out.push(cardLine(base, card.id, 'FEE', fee.dueDate, clamp(fee.dueDate), Money.zero(fee.amount.currency)));
     }
   }
 

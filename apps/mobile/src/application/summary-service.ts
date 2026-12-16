@@ -12,6 +12,7 @@ import {
   type ScheduledIncome,
 } from '@finanzas/domain';
 import { todayISO, type ProjectionWithIncome } from '@finanzas/ui';
+import { commitmentView } from './commitment-view';
 import { CURRENCY, isoDay, parseDay, type ServiceContext } from './support';
 
 interface Base {
@@ -81,6 +82,7 @@ export class SummaryService {
     const extraCommitments = cardCommitmentsWithPayments(cards, purchases, cardPayments, from, to);
     const projection = this.engine.project({ snapshot, scheduledExpenses: scheduled, scheduledIncomes: incomes, extraCommitments, from: startOfDayUTC(from), to });
     const names = new Map(accounts.map((a) => [a.id, a.name]));
+    const cardNames = new Map(cards.map((c) => [c.id, c.name]));
     return {
       from: isoDay(projection.from),
       to: isoDay(projection.to),
@@ -88,13 +90,7 @@ export class SummaryService {
       committed: projection.committed.toJSON(),
       availableBalance: projection.availableBalance.toJSON(),
       isShortfall: projection.isShortfall,
-      commitments: projection.commitments.map((c) => ({
-        scheduledExpenseId: c.scheduledExpenseId,
-        description: c.description,
-        accountId: c.accountId,
-        date: isoDay(c.date),
-        amount: c.amount.toJSON(),
-      })),
+      commitments: projection.commitments.map((c) => commitmentView(c, cardNames)),
       accounts: projection.accounts.map((a) => ({
         accountId: a.accountId,
         name: names.get(a.accountId) ?? '',

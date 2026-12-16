@@ -5,6 +5,7 @@ export * from './lib/validation';
 export * from './lib/domain-helpers';
 export * from './lib/cards';
 export * from './lib/cut-change';
+export * from './lib/upcoming';
 export type { ActionResult } from './lib/action-result';
 
 // Estilos compartidos

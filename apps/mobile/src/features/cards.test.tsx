@@ -2,6 +2,7 @@ import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppServices } from '@/application/create-services';
+import { formatMoney } from '@finanzas/ui';
 import { makeServices, renderWithServices } from '@/test-utils';
 import { HomeScreen } from './HomeScreen';
 import { ScheduledPage } from './ScheduledPage';
@@ -198,6 +199,29 @@ describe('Inicio con tarjetas', () => {
     expect(screen.getByText('$1.200.000')).toBeInTheDocument();
     const projection = await services.summary.projection('2026-03-31');
     expect(projection.availableBalance.amount).toBe('5000000');
+  });
+
+  it('las compras de una tarjeta en una fecha salen como un solo pago que lleva a Tarjetas, y dejan sitio a los demás gastos', async () => {
+    search = 'h=3m';
+    const card = await createCard({ name: 'Tarjeta azul', feeKind: 'FIXED_MONTHLY', feeAmount: '18000' });
+    for (const description of ['Mercado', 'Zapatos', 'Libro', 'Gafas']) {
+      await services.cards.addPurchase({ cardId: card.id, description, amount: '600000', installments: 6, purchaseDate: '2026-03-02', firstDueDate: '2026-04-15' });
+    }
+    await services.scheduled.create({ description: 'Arriendo', amount: '400000', accountId, frequency: 'MONTHLY', startDate: '2026-03-20' });
+    const projection = await services.summary.projection('2026-06-10');
+    const april = projection.commitments.filter((c) => c.date === '2026-04-15');
+    const installment = { cardId: card.id, cardName: 'Tarjeta azul', part: 'INSTALLMENT', hasInterest: true, overdue: false };
+    expect(april.map((c) => c.card)).toEqual([installment, installment, installment, installment, { ...installment, part: 'FEE', hasInterest: false }]);
+    const aprilTotal = april.reduce((a, c) => a + BigInt(c.amount.amount), 0n);
+
+    await renderWithServices(<HomeScreen />, services);
+    const list = within(await screen.findByRole('region', { name: 'Próximos compromisos' })).getByRole('list');
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map((r) => r.querySelector('span span')?.textContent)).toEqual(['Arriendo', 'Pago de Tarjeta azul', 'Arriendo', 'Pago de Tarjeta azul', 'Arriendo']);
+    const pay = within(rows[1]!).getByRole('link', { name: /^Pago de Tarjeta azul/ });
+    expect(pay).toHaveAttribute('href', '/programados?tipo=tarjetas');
+    expect(within(pay).getByText('15 abr 2026 · Bancolombia · 4 cuotas, intereses y manejo')).toBeInTheDocument();
+    expect(within(pay).getByText(formatMoney(aprilTotal.toString()))).toBeInTheDocument();
   });
 
   it('sin tarjetas no la muestra', async () => {

@@ -62,6 +62,26 @@ export interface Summary {
   accounts: { accountId: string; name: string; type: AccountType; balance: MoneyView }[];
 }
 
+/** De qué tarjeta es un compromiso. Solo la app móvil lo envía; la web y la API no tienen tarjetas. */
+export interface CommitmentCard {
+  cardId: string;
+  cardName: string;
+  part: 'INSTALLMENT' | 'COMMISSION' | 'FEE';
+  /** La cuota aún lleva interés por pagar. */
+  hasInterest: boolean;
+  /** Estaba vencido y se muestra en el inicio del periodo. */
+  overdue: boolean;
+}
+
+export interface CommitmentView {
+  scheduledExpenseId: string;
+  description: string;
+  accountId: string;
+  date: string;
+  amount: MoneyView;
+  card?: CommitmentCard;
+}
+
 export interface Projection {
   from: string;
   to: string;
@@ -69,7 +89,7 @@ export interface Projection {
   committed: MoneyView;
   availableBalance: MoneyView;
   isShortfall: boolean;
-  commitments: { scheduledExpenseId: string; description: string; accountId: string; date: string; amount: MoneyView }[];
+  commitments: CommitmentView[];
   accounts: { accountId: string; name: string; balance: MoneyView; committed: MoneyView; available: MoneyView }[];
   timeline: { date: string; balance: MoneyView }[];
   /** Solo la app móvil los calcula (ingresos programados); la API no los envía. */
