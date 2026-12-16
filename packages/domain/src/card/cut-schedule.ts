@@ -87,15 +87,12 @@ export function cutSchedule(cutDay: number, history: readonly CutChange[], dueDa
       let previous = dueBefore(due, dueDay);
       while (cutForDue(previous).getTime() >= to.getTime()) previous = dueBefore(previous, dueDay);
       const statement = cutForDue(previous).getTime();
-      const before = segments[index - 1];
-      if (statement <= before.until) {
-        // Primer extracto del tramo: empieza después del último corte viejo. Con pago a fin de mes ese corte puede no
-        // tener fecha de pago propia (no sale de `statement`), pero igual cerró un periodo.
-        const lastOld = cutBefore(addDaysUTC(new Date(before.until), 1), before.cutDay).getTime();
-        return new Date(Math.max(statement, lastOld));
-      }
-      // Si no, el más reciente entre el extracto anterior y el corte de siempre del tramo.
-      return statement > usual.getTime() ? new Date(statement) : usual;
+      // Los cortes reales son los de los extractos y, antes del primer cambio, los del calendario de siempre: con pago a
+      // fin de mes alguno no tiene fecha de pago propia, pero igual cerró un periodo. Después del primer cambio no hay
+      // cortes sin extracto (con dos cambios seguidos, el tramo de en medio pudo no cortar nunca).
+      const first = segments[0];
+      const lastUsual = cutBefore(addDaysUTC(new Date(first.until), 1), first.cutDay).getTime();
+      return new Date(Math.max(statement, lastUsual));
     },
     cutOnOrAfter: (date) => {
       // Antes del primer cambio, el calendario de siempre (a fin de mes hay cortes sin fecha de pago propia).

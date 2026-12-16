@@ -141,23 +141,34 @@ function load(card: CreditCard, purchases: readonly CardPurchase[], payments: re
 
 describe('propiedades de cambiar el día de corte de una tarjeta con pagos', () => {
   const r = fixedRandom(424242n);
-  const tally = { cases: 0, refused: 0, withPayments: 0, adjusted: 0, earlierCut: 0, endOfMonth: 0, handExtra: 0, bankExtra: 0 };
+  const tally = { cases: 0, refused: 0, withPayments: 0, adjusted: 0, earlierCut: 0, endOfMonth: 0, handExtra: 0, bankExtra: 0, multi: 0, earlierChanges: 0 };
 
   afterAll(() => {
     // Casi todos los cambios deben pasar: un test que rechaza todo sería verde sin probar nada.
-    console.info(`cambio de corte: ${tally.cases} casos, ${tally.withPayments} con pagos, ${tally.adjusted} con compra cuadrada, ${tally.earlierCut} a un corte más temprano, ${tally.endOfMonth} con pago del 29 al 31, ${tally.bankExtra} con plata de más del reparto, ${tally.handExtra} pagos de 1 peso de más a mano, ${tally.refused} rechazados`);
+    console.info(`cambio de corte: ${tally.cases} casos, ${tally.withPayments} con pagos, ${tally.adjusted} con compra cuadrada, ${tally.earlierCut} a un corte más temprano, ${tally.endOfMonth} con pago del 29 al 31, ${tally.bankExtra} con plata de más del reparto, ${tally.handExtra} pagos de 1 peso de más a mano, ${tally.multi} con cambios anteriores (${tally.earlierChanges}), ${tally.refused} rechazados`);
     expect(tally.cases).toBe(600);
     expect(tally.refused).toBeLessThan(tally.cases / 10);
     expect(tally.endOfMonth).toBeGreaterThan(150);
     expect(tally.bankExtra).toBeGreaterThan(50);
     expect(tally.handExtra).toBeGreaterThan(50);
+    expect(tally.multi).toBeGreaterThan(200);
   });
 
   it.each(Array.from({ length: 600 }, (_, i) => i))('escenario %i', () => {
-    const { card, purchases: start } = randomCard(r);
+    const { card: first, purchases: start } = randomCard(r);
     const payments: CardPayment[] = [];
-    const { purchases, last } = history(r, card, start, payments, tally);
-    const change = changeDay(r, card, last);
+    const { purchases, last } = history(r, first, start, payments, tally);
+    // A veces, uno o dos cambios antes del que se revisa, en días seguidos o con semanas de por medio.
+    let card = first;
+    let change = changeDay(r, card, last);
+    for (let k = Number(r.next(3n)); k > 0; k--) {
+      const next = card.withCutDay(otherDay(r, card.dueDay, card.cutDay!), change);
+      if (firstBreakingPayment(next, purchases, payments, change)) break;
+      card = next;
+      tally.earlierChanges++;
+      change = addDaysUTC(change, 1 + Number(r.next(40n)));
+    }
+    if (card.cutHistory.length > 0) tally.multi++;
     const newCut = otherDay(r, card.dueDay, card.cutDay!);
     const after = card.withCutDay(newCut, change);
     tally.cases++;
@@ -197,6 +208,12 @@ describe('propiedades de cambiar el día de corte de una tarjeta con pagos', () 
       const now = cardStatement(after, purchases, upTo, p.paidOn);
       if (old.period!.to.getTime() < change.getTime()) expect(now).toEqual(old);
       else expect(iso(now.period!.from)).toBe(iso(old.period!.from));
+    }
+
+    // El extracto abierto el día del cambio empieza igual que antes del cambio.
+    const openOld = cardStatement(card, purchases, payments, change).period!;
+    if (openOld.to.getTime() >= change.getTime()) {
+      expect(iso(cardStatement(after, purchases, payments, change).period!.from)).toBe(iso(openOld.from));
     }
 
     // Desde el cambio, cada extracto empieza el día siguiente al corte del anterior (o lo repite, si dos fechas de pago

@@ -150,3 +150,37 @@ describe('cutSchedule: día de pago a fin de mes (29, 30, 31)', () => {
     expect(checked).toBeGreaterThan(70_000);
   }, 60_000);
 });
+
+describe('cutSchedule: dos cambios seguidos', () => {
+  it('el extracto abierto no empieza tras un corte que el tramo de en medio nunca hizo', () => {
+    // Pago 20: corte 27 hasta el 26 abr, corte 14 del 27 abr al 13 may, corte 30 desde el 14 may.
+    const once = cutSchedule(14, [{ until: d('2026-04-26'), cutDay: 27 }], 20);
+    const twice = cutSchedule(
+      30,
+      [
+        { until: d('2026-04-26'), cutDay: 27 },
+        { until: d('2026-05-13'), cutDay: 14 },
+      ],
+      20,
+    );
+    expect(iso(once.previousCut(d('2026-05-20')))).toBe('2026-03-27');
+    expect(iso(twice.cutForDue(d('2026-05-20')))).toBe('2026-05-14');
+    expect(iso(twice.previousCut(d('2026-05-20')))).toBe('2026-03-27');
+  });
+
+  it('después del primer cambio, el periodo sigue al corte del extracto anterior, no a un corte del calendario', () => {
+    // Pago 31: corte 12 hasta el 11 abr, 24 del 12 al 18 abr, 30 desde el 19 abr. El extracto del 30 abr cortó el 19
+    // (el 30 de marzo ya había pasado) y el 30 de abril no corta ningún extracto.
+    const rule = cutSchedule(
+      30,
+      [
+        { until: d('2026-04-11'), cutDay: 12 },
+        { until: d('2026-04-18'), cutDay: 24 },
+      ],
+      31,
+    );
+    expect(iso(rule.cutForDue(d('2026-04-30')))).toBe('2026-04-19');
+    expect(iso(rule.cutForDue(d('2026-05-31')))).toBe('2026-05-30');
+    expect(iso(rule.previousCut(d('2026-05-31')))).toBe('2026-04-19');
+  });
+});
