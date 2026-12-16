@@ -5,4 +5,4 @@
  * Así, volver desde la versión que lo enciende a una versión apagada nunca deja una tarjeta sin poder abrirse.
  * Se publica primero apagado y después, en un cambio aparte de una sola línea, encendido.
  */
-export const CUT_CHANGE_WITH_PAYMENTS: boolean = false;
+export const CUT_CHANGE_WITH_PAYMENTS: boolean = true;
