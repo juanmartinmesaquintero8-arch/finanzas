@@ -9,7 +9,8 @@ import { CardPurchase } from './card-purchase';
 import { fixedRandom, FixedRandom, nextPaymentDay, randomCardScenario, randomPaymentAmount } from './card-scenarios.fixtures';
 import { cardStatement } from './card-statement';
 import { CreditCard } from './credit-card';
-import { paymentPreview } from './payment-allocation';
+// Los datos los genera el reparto de la versión puente: así son los pagos que ya están guardados en los teléfonos.
+import { paymentPreview } from './bridge-allocation.fixtures';
 import { purchaseSchedule } from './purchase-schedule';
 import { StatementAdjustment } from './statement-adjustment';
 
@@ -31,7 +32,7 @@ function push(payments: CardPayment[], on: Date, allocations: Allocation[], extr
   payments.push(createCardPayment({ id: `x${seq}`, cardId: 'c1', seq, paidOn: on, fromAccountId: 'a1', total: cop(sumOf(allocations)), allocations, extraMode, transactionIds: [] }));
 }
 
-/** Pago con el reparto de hoy (que nunca produce EXTRA). */
+/** Pago con el reparto de la versión puente (que nunca produce EXTRA). */
 function payOn(card: CreditCard, purchases: readonly CardPurchase[], payments: CardPayment[], on: Date, amount: bigint): void {
   if (amount <= 0n) return;
   push(payments, on, paymentPreview(card, purchases, payments, on, cop(amount)).allocations);
