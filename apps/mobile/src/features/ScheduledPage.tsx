@@ -55,6 +55,7 @@ export function ScheduledPage() {
           today={services.today()}
           api={services.cards}
           onRemindPayment={(card) => downloadFile(services.paymentReminder(card), 'text/calendar;charset=utf-8')}
+          loadMonths={() => services.cardMonths.load()}
           initialPayCardId={payCardId}
         />
       ) : kind === 'incomes' ? (

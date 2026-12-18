@@ -7,6 +7,7 @@ import { IdbScheduledIncomeRepository } from '@/data/idb-scheduled-income.reposi
 import { IdbTransactionRepository } from '@/data/idb-transaction.repository';
 import { AccountService } from './account-service';
 import { BackupService } from './backup-service';
+import { CardMonthsService } from './card-months-service';
 import { CardService } from './card-service';
 import { ChangeBus } from './change-bus';
 import { DataService } from './data-service';
@@ -34,6 +35,8 @@ export interface AppServices {
   scheduled: ScheduledService;
   scheduledIncomes: ScheduledIncomeService;
   cards: CardService;
+  /** «Próximos meses» de las tarjetas. */
+  cardMonths: CardMonthsService;
   summary: SummaryService;
   spending: SpendingService;
   backup: BackupService;
@@ -67,6 +70,7 @@ export function createServices({ db, now = () => new Date(), newId = () => crypt
     scheduled: new ScheduledService(ctx),
     scheduledIncomes: new ScheduledIncomeService(ctx),
     cards: new CardService(ctx, { cutChangeWithPayments }),
+    cardMonths: new CardMonthsService(ctx),
     summary: new SummaryService(ctx),
     spending: new SpendingService(ctx),
     backup: new BackupService(ctx),
