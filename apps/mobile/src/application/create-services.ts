@@ -41,7 +41,7 @@ export interface AppServices {
   bus: ChangeBus;
   /** Día de hoy (YYYY-MM-DD, hora de Colombia) según el reloj de la app. */
   today: () => string;
-  /** Archivo de calendario con el recordatorio mensual del pago de una tarjeta. No lee ni guarda nada. */
+  /** Archivo de calendario con los recordatorios mensuales del pago de una tarjeta. No lee ni guarda nada. */
   paymentReminder: (card: ReminderCard) => TextFile;
 }
 

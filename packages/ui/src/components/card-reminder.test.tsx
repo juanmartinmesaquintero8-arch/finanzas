@@ -8,7 +8,7 @@ import { CardsScreen } from './CardsScreen';
 // «Recordarme el pago» en cada tarjeta, y abrir la pantalla directo en «Pagar tarjeta» desde el aviso de Inicio.
 
 const TODAY = '2026-12-15';
-const HELP = 'Abre el archivo que se descargó y guárdalo en tu calendario. Si cambia el día de pago, borra el recordatorio viejo y agrégalo otra vez.';
+const HELP = 'Abre el archivo que se descargó y guárdalo en tu calendario: son tres recordatorios. Si cambia el día de pago o lo descargas otra vez, borra primero los tres anteriores.';
 const accounts: Account[] = [{ id: 'b1', name: 'Banco Uno', type: 'BANK', initialBalance: { amount: '0', currency: 'COP' } }];
 const card = (over: Partial<CardView> = {}): CardView => ({
   id: 'c1', name: 'Azul', dueDay: 18, cutDay: 28, paymentAccountId: 'b1', feeKind: 'NONE', feeAmount: null, rateBasis: null, rateText: null,

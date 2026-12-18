@@ -18,13 +18,33 @@ las tarjetas y sus fechas, y aquí los datos no salen del celular. El calendario
 
 ## 3. El recordatorio
 
-- Evento mensual a las 9:00 a. m. (hora del celular) el día de pago, desde la próxima fecha que no ha pasado; hoy cuenta.
-- Tres avisos: 5 días antes, 1 día antes y a la hora del evento.
-- Pago el 29, 30 o 31: en los meses más cortos cae el último día, igual que en la app.
+- Tres eventos mensuales en un solo archivo, cada uno a las 9:00 a. m. (hora del celular) en su propio día:
+
+  | Cuándo | Texto |
+  |---|---|
+  | 5 días antes | «En 5 días vence el pago de Visa Azul» |
+  | 1 día antes | «Mañana vence el pago de Visa Azul» |
+  | El día de pago | «Hoy es el último día para pagar Visa Azul» |
+
+- **Por qué tres eventos y no uno con tres avisos.** En un celular real, Samsung Calendar abrió un evento con avisos a
+  5 días, a 1 día y a la hora: conservó la repetición, pero botó los avisos y puso el suyo, 10 minutos antes. Se habrían
+  perdido los dos primeros. Con un evento por día basta el aviso que ponga cada calendario. Se comprobó en ese celular
+  que los tres eventos se importan de un solo archivo. Cada evento lleva además un aviso propio a su hora, pero el
+  diseño no cuenta con que se respete.
+- Cada evento empieza en su próxima fecha que no ha pasado; hoy cuenta. Cerca del pago, los tres pueden empezar en meses
+  distintos.
+- Si el recordatorio cae en el mes anterior al pago, se cuenta desde el final del mes: con pago el 3, «en 5 días» cae
+  el antepenúltimo día del mes, tenga los días que tenga.
+- Pago el 31: es el último día de cada mes, igual que en la app.
+- Pago el 29 o el 30: los días se cuentan desde el final como si todo mes tuviera 31. En los meses de 31 días cae exacto;
+  en los de 30, 1 día antes de lo previsto; en febrero, 1 o 2 días antes. Nunca se salta un mes
+  ni llega después del pago. Como «mañana» no sería siempre cierto, el texto dice la fecha: «El pago de Visa Azul vence
+  el 30 (en febrero, el último día)». La regla exacta existe (`BYSETPOS`), pero un calendario que la ignore repetiría el
+  evento varios días seguidos con un texto falso.
 - El archivo no lleva montos: cambian cada mes y el texto puede verse con la pantalla bloqueada. Sí lleva el nombre de
   la tarjeta.
-- Cada tarjeta usa siempre el mismo identificador, para que un calendario que lo respete reemplace el recordatorio en vez
-  de repetirlo.
+- Cada recordatorio de cada tarjeta usa siempre el mismo identificador, para que un calendario que lo respete lo reemplace
+  en vez de repetirlo.
 - Después de tocar el botón se explica qué hacer. No se dice que quedó guardado, porque la app no puede saberlo.
 
 ## 4. El aviso en Inicio
@@ -46,12 +66,10 @@ las tarjetas y sus fechas, y aquí los datos no salen del celular. El calendario
 
 ## 5. Límites
 
-- Si cambia el día de pago, hay que borrar el recordatorio viejo y agregarlo de nuevo. La app no puede tocar el calendario.
+- Si cambia el día de pago, o se descarga otra vez, hay que borrar primero los tres recordatorios anteriores: agregar el
+  archivo nuevo no los quita. La app no puede tocar el calendario.
 - El calendario avisa todos los meses, aunque ese mes no haya nada que pagar o ya se haya pagado.
 - Cada aplicación de calendario decide cómo importa los avisos y las repeticiones: conviene revisar el evento al guardarlo.
-- Con pago el 29 o el 30, la regla usa `BYSETPOS` («el último de estos días»), que es estándar pero algunos calendarios
-  pueden ignorar: ahí el evento saldría repetido los días 28, 29 y 30. Con pago el 31 se usa «el último día del mes»
-  (`BYMONTHDAY=-1`), y del 1 al 28 el día a secas; esas dos formas se entienden mejor.
 - El aviso sigue en Inicio si el pago se hizo por fuera y no se registró en la app: la app no puede saberlo.
 - Entre el pago y el corte, el mínimo aún no trae las compras del periodo. Si el corte es menos de 5 días antes del pago,
   el aviso aparece (o sube de monto) al pasar el corte, igual que en la pantalla de la tarjeta.
@@ -59,7 +77,8 @@ las tarjetas y sus fechas, y aquí los datos no salen del celular. El calendario
 ## 6. Criterios de aceptación
 
 1. El archivo se descarga sin internet y sin bloqueos de seguridad, y cumple el estándar de calendarios (RFC 5545).
-2. Con día de pago 31, el evento cae el 28 de febrero (29 si es bisiesto) y el 30 de abril.
+2. Para todo día de pago del 1 al 31 y 36 meses seguidos, los tres eventos suenan una vez por cada fecha de pago de la app,
+   nunca después, y su texto es cierto. Del 1 al 28 y el 31, justo 5, 1 y 0 días antes.
 3. Un nombre con comas, emojis o muy largo no daña el archivo.
 4. A 6 días no hay aviso; a 5, 1 y 0 sí; vencido sí; con mínimo 0 o ya pagado, no.
 5. El monto del aviso es igual al «Pago mínimo» de la tarjeta, al peso.

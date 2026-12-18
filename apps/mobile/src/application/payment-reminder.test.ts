@@ -14,18 +14,31 @@ const octets = (line: string) => new TextEncoder().encode(line).length;
 /** Lo que lee un calendario al quitar los escapes. */
 const unescapeText = (text: string) => text.replace(/\\([\\;,nN])/g, (_, c: string) => (c.toLowerCase() === 'n' ? '\n' : c));
 
-/** Días en que un calendario repetiría el evento, según su RRULE, en los `months` meses desde `start` (AAAAMMDD). */
-function occurrences(rrule: string, start: string, months: number): string[] {
-  const rule = Object.fromEntries(rrule.split(';').map((p) => p.split('=') as [string, string]));
-  expect(rule.FREQ).toBe('MONTHLY');
-  const days = rule.BYMONTHDAY!.split(',').map(Number);
-  const [y, m] = [Number(start.slice(0, 4)), Number(start.slice(4, 6)) - 1];
-  return Array.from({ length: months }, (_, k) => {
-    const last = new Date(Date.UTC(y, m + k + 1, 0)).getUTCDate();
-    const valid = days.map((d) => (d < 0 ? last + 1 + d : d)).filter((d) => d <= last);
-    const chosen = rule.BYSETPOS === '-1' ? valid.slice(-1) : valid;
-    return chosen.map((d) => new Date(Date.UTC(y, m + k, d)).toISOString().slice(0, 10));
-  }).flat();
+/** Los eventos del archivo, en orden. */
+const events = (text: string) =>
+  text.split('BEGIN:VEVENT\r\n').slice(1).map((event) => ({
+    start: value(event, 'DTSTART')!.replace(/^(\d{4})(\d\d)(\d\d)T.*$/, '$1-$2-$3'),
+    rrule: value(event, 'RRULE')!,
+    title: unescapeText(value(event, 'SUMMARY')!),
+  }));
+
+const DAY_MS = 86_400_000;
+const plus = (day: string, n: number) => new Date(Date.parse(day) + n * DAY_MS).toISOString().slice(0, 10);
+
+/** El calendario día por día desde `start`, con la posición de cada día desde el comienzo y desde el final de su mes. */
+function calendar(start: string, days: number) {
+  return Array.from({ length: days }, (_, k) => {
+    const day = plus(start, k);
+    let toEnd = -1;
+    while (plus(day, -toEnd).slice(0, 7) === day.slice(0, 7)) toEnd--;
+    return { day, fromStart: Number(day.slice(8)), toEnd };
+  });
+}
+
+/** Días en que suena una regla, recorriendo el calendario: sin reutilizar la cuenta de la app. */
+function occurrences(rrule: string, days: ReturnType<typeof calendar>): string[] {
+  const monthDay = Number(/^FREQ=MONTHLY;BYMONTHDAY=(-?\d+)$/.exec(rrule)![1]);
+  return days.filter((d) => monthDay === d.fromStart || monthDay === d.toEnd).map((d) => d.day);
 }
 
 describe('buildPaymentReminder', () => {
@@ -34,78 +47,106 @@ describe('buildPaymentReminder', () => {
     expect(text.endsWith('END:VCALENDAR\r\n')).toBe(true);
     expect(text.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
     expect(lines(text).slice(0, 4)).toEqual(['BEGIN:VCALENDAR', 'VERSION:2.0', expect.stringMatching(/^PRODID:/), 'CALSCALE:GREGORIAN']);
-    expect(valuesOf(text, 'BEGIN')).toEqual(['VCALENDAR', 'VEVENT', 'VALARM', 'VALARM', 'VALARM']);
-    expect(valuesOf(text, 'END')).toEqual(['VALARM', 'VALARM', 'VALARM', 'VEVENT', 'VCALENDAR']);
+    expect(valuesOf(text, 'BEGIN')).toEqual(['VCALENDAR', ...Array(3).fill(['VEVENT', 'VALARM']).flat()]);
+    expect(valuesOf(text, 'END')).toEqual([...Array(3).fill(['VALARM', 'VEVENT']).flat(), 'VCALENDAR']);
     expect(value(text, 'DTSTAMP')).toBe('20261210T150405Z');
     expect(value(text, 'LAST-MODIFIED')).toBe('20261210T150405Z');
   });
 
-  it('cada mes a las 9:00 hora del celular (sin Z ni zona), con tres avisos', () => {
+  it('son tres eventos mensuales a las 9:00 hora del celular (sin Z ni zona), cada uno en su día: no depende de los avisos del calendario', () => {
     const { text } = build();
-    expect(value(text, 'DTSTART')).toBe('20261218T090000');
+    expect(events(text)).toEqual([
+      { start: '2026-12-13', rrule: 'FREQ=MONTHLY;BYMONTHDAY=13', title: 'En 5 días vence el pago de Visa Azul' },
+      { start: '2026-12-17', rrule: 'FREQ=MONTHLY;BYMONTHDAY=17', title: 'Mañana vence el pago de Visa Azul' },
+      { start: '2026-12-18', rrule: 'FREQ=MONTHLY;BYMONTHDAY=18', title: 'Hoy es el último día para pagar Visa Azul' },
+    ]);
+    expect(valuesOf(text, 'DTSTART').every((v) => v.endsWith('T090000'))).toBe(true);
     expect(text).not.toContain('TZID');
-    expect(value(text, 'RRULE')).toBe('FREQ=MONTHLY;BYMONTHDAY=18');
-    expect(valuesOf(text, 'TRIGGER')).toEqual(['-P5D', '-P1D', 'PT0S']);
+    expect(valuesOf(text, 'TRIGGER')).toEqual(['PT0S', 'PT0S', 'PT0S']);
     expect(valuesOf(text, 'ACTION')).toEqual(['DISPLAY', 'DISPLAY', 'DISPLAY']);
   });
 
-  it('dice qué tarjeta pagar y no lleva montos', () => {
+  it('no lleva montos', () => {
     const { text } = build();
-    expect(value(text, 'SUMMARY')).toBe('Último día para pagar Visa Azul');
-    // El evento y, dentro de cada aviso, lo que muestra el celular.
-    expect(valuesOf(text, 'DESCRIPTION')).toEqual(['Abre Mis Finanzas para ver cuánto pagar.', ...Array(3).fill('Último día para pagar Visa Azul')]);
+    expect(valuesOf(text, 'DESCRIPTION').filter((v) => v === 'Abre Mis Finanzas para ver cuánto pagar.')).toHaveLength(3);
     expect(text).not.toContain('$');
   });
 
   it.each([
-    ['hoy es el día de pago: empieza hoy', 18, '2026-12-18T15:00:00Z', '20261218'],
-    ['ya pasó este mes: el siguiente, en el año nuevo', 18, '2026-12-19T15:00:00Z', '20270118'],
-    ['el día es el de Colombia, no el de UTC', 18, '2026-12-19T03:00:00Z', '20261218'],
-    ['31 en febrero: el último día', 31, '2027-02-10T15:00:00Z', '20270228'],
-    ['30 en febrero bisiesto: el 29', 30, '2028-02-10T15:00:00Z', '20280229'],
-    ['31 en un mes de 30', 31, '2027-04-30T15:00:00Z', '20270430'],
-  ])('%s', (_, dueDay, now, start) => {
-    expect(value(build({ dueDay }, new Date(now)).text, 'DTSTART')).toBe(`${start}T090000`);
+    ['hoy es el día de pago: hoy cuenta; los otros dos, desde el mes siguiente', 18, '2026-12-18T15:00:00Z', ['2027-01-13', '2027-01-17', '2026-12-18']],
+    ['faltan 3 días: el de 5 días ya pasó este mes', 18, '2026-12-15T15:00:00Z', ['2027-01-13', '2026-12-17', '2026-12-18']],
+    ['el día es el de Colombia, no el de UTC', 18, '2026-12-19T03:00:00Z', ['2027-01-13', '2027-01-17', '2026-12-18']],
+    ['pago el 3: el de 5 días cae al final del mes anterior', 3, '2027-02-20T15:00:00Z', ['2027-02-26', '2027-03-02', '2027-03-03']],
+    ['31 en febrero', 31, '2027-02-10T15:00:00Z', ['2027-02-23', '2027-02-27', '2027-02-28']],
+    ['31 en un mes de 30', 31, '2027-04-30T15:00:00Z', ['2027-05-26', '2027-05-30', '2027-04-30']],
+  ])('%s', (_, dueDay, now, starts) => {
+    expect(events(build({ dueDay }, new Date(now)).text).map((e) => e.start)).toEqual(starts);
   });
 
   it.each([
-    [29, 'FREQ=MONTHLY;BYMONTHDAY=28,29;BYSETPOS=-1'],
-    [30, 'FREQ=MONTHLY;BYMONTHDAY=28,29,30;BYSETPOS=-1'],
-    [31, 'FREQ=MONTHLY;BYMONTHDAY=-1'],
-  ])('el %s cae el último día en los meses más cortos', (dueDay, rule) => {
-    expect(value(build({ dueDay }).text, 'RRULE')).toBe(rule);
+    [28, [23, 27, 28]],
+    [6, [1, 5, 6]],
+    [5, [-1, 4, 5]],
+    [1, [-5, -1, 1]],
+    [31, [-6, -2, -1]],
+    [30, [-7, -3, -2]],
+    [29, [-8, -4, -3]],
+  ])('pago el %i: los tres caen en %j (negativo: contando desde el final del mes)', (dueDay, monthDays) => {
+    expect(events(build({ dueDay }).text).map((e) => e.rrule)).toEqual(monthDays.map((d) => `FREQ=MONTHLY;BYMONTHDAY=${d}`));
   });
 
-  it('para cualquier día de pago, se repite justo en las fechas de pago de la app (24 meses, con año bisiesto)', () => {
-    const now = new Date('2027-01-05T15:00:00Z');
-    for (let dueDay = 1; dueDay <= 31; dueDay++) {
-      const { text } = build({ dueDay }, now);
-      let due = nextPaymentDate(new Date('2027-01-05T00:00:00Z'), dueDay);
-      const expected = Array.from({ length: 24 }, () => {
-        const day = due.toISOString().slice(0, 10);
-        due = nextPaymentDate(addDaysUTC(due, 1), dueDay);
-        return day;
-      });
-      expect(occurrences(value(text, 'RRULE')!, value(text, 'DTSTART')!, 24)).toEqual(expected);
+  it.each([29, 30])('pago el %i: dice la fecha y no cuántos días faltan, porque en los meses cortos suena un poco antes', (dueDay) => {
+    const titles = events(build({ dueDay }).text).map((e) => e.title);
+    expect(titles).toEqual(Array(3).fill(`El pago de Visa Azul vence el ${dueDay} (en febrero, el último día)`));
+  });
+
+  it('para todo día de pago y 36 meses, suena una vez por cada fecha de pago de la app, nunca después, y el texto es cierto', () => {
+    const AHEAD = [5, 1, 0];
+    for (const today of ['2027-01-01', '2027-01-29', '2027-02-24', '2027-04-30']) {
+      const days = calendar(today, 1_100);
+      for (let dueDay = 1; dueDay <= 31; dueDay++) {
+        const dues: string[] = [];
+        for (let due = nextPaymentDate(new Date(today), dueDay); dues.length < 38; due = nextPaymentDate(addDaysUTC(due, 1), dueDay)) dues.push(due.toISOString().slice(0, 10));
+        events(build({ dueDay }, new Date(`${today}T15:00:00Z`)).text).forEach(({ start, rrule, title }, i) => {
+          const context = `pago ${dueDay}, ${AHEAD[i]} días antes, desde ${today}`;
+          const rings = occurrences(rrule, days);
+          expect(start, context).toBe(rings[0]);
+          const last = rings.at(-1)!;
+          if (dueDay <= 28 || dueDay === 31) {
+            expect(rings, context).toEqual(dues.map((due) => plus(due, -AHEAD[i]!)).filter((d) => d >= today && d <= last));
+            expect(title).toMatch([/^En 5 días/, /^Mañana/, /^Hoy/][i]!);
+          } else {
+            // Uno por mes, en el mes del pago y de 0 a 2 días antes de lo previsto.
+            for (const ring of rings) {
+              const due = dues.find((d) => d.slice(0, 7) === ring.slice(0, 7))!;
+              const early = (Date.parse(due) - Date.parse(ring)) / DAY_MS - AHEAD[i]!;
+              expect(early, `${context}: ${ring}`).toBeGreaterThanOrEqual(0);
+              expect(early, `${context}: ${ring}`).toBeLessThanOrEqual(2);
+            }
+            expect(new Set(rings.map((d) => d.slice(0, 7))).size, context).toBe(rings.length);
+          }
+          expect(rings.length, context).toBeGreaterThanOrEqual(36);
+        });
+      }
     }
   });
 
   it('un nombre con coma, punto y coma, barra y salto de línea no daña el archivo', () => {
     const { text } = build({ name: 'Visa, la; de\\casa\r\nEND:VEVENT' });
-    expect(value(text, 'SUMMARY')).toBe('Último día para pagar Visa\\, la\\; de\\\\casa\\nEND:VEVENT');
-    expect(valuesOf(text, 'END').filter((v) => v === 'VEVENT')).toHaveLength(1);
+    expect(value(text, 'SUMMARY')).toBe('En 5 días vence el pago de Visa\\, la\\; de\\\\casa\\nEND:VEVENT');
+    expect(valuesOf(text, 'END').filter((v) => v === 'VEVENT')).toHaveLength(3);
   });
 
   it('quita los caracteres de control, que el estándar no permite', () => {
-    expect(value(build({ name: 'Vi\u0000sa\u0007 Azul\u007f' }).text, 'SUMMARY')).toBe('Último día para pagar Visa Azul');
+    expect(value(build({ name: 'Vi\u0000sa\u0007 Azul\u007f' }).text, 'SUMMARY')).toBe('En 5 días vence el pago de Visa Azul');
   });
 
   it.each(['\u2028', '\u2029', '\u0085', '\t', '\u000b'])('un separador que algunos lectores toman por fin de línea (%j) queda como un espacio', (separator) => {
-    expect(value(build({ name: `Visa${separator}Azul` }).text, 'SUMMARY')).toBe('Último día para pagar Visa Azul');
+    expect(value(build({ name: `Visa${separator}Azul` }).text, 'SUMMARY')).toBe('En 5 días vence el pago de Visa Azul');
   });
 
   it('quita también los controles C1', () => {
-    expect(value(build({ name: 'Visa\u0090 Azul\u009f' }).text, 'SUMMARY')).toBe('Último día para pagar Visa Azul');
+    expect(value(build({ name: 'Visa\u0090 Azul\u009f' }).text, 'SUMMARY')).toBe('En 5 días vence el pago de Visa Azul');
   });
 
   it.each([
@@ -121,14 +162,15 @@ describe('buildPaymentReminder', () => {
       expect(octets(line)).toBeLessThanOrEqual(75);
       expect(line).not.toMatch(/\p{Surrogate}/u); // Ningún carácter quedó partido en dos.
     }
-    expect(unescapeText(value(text, 'SUMMARY')!)).toBe(`Último día para pagar ${name}`);
+    expect(unescapeText(value(text, 'SUMMARY')!)).toBe(`En 5 días vence el pago de ${name}`);
   });
 
-  it('el identificador es siempre el mismo para una tarjeta, aunque cambien el nombre, el día o la fecha', () => {
-    const uid = value(build().text, 'UID');
-    expect(uid).toContain('tarjeta-1');
-    expect(value(build({ name: 'Otra', dueDay: 5 }, new Date('2027-03-01T00:00:00Z')).text, 'UID')).toBe(uid);
-    expect(value(build({ id: 'tarjeta-2' }).text, 'UID')).not.toBe(uid);
+  it('cada recordatorio tiene su identificador, siempre el mismo aunque cambien el nombre, el día o la fecha', () => {
+    const uids = valuesOf(build().text, 'UID');
+    expect(new Set(uids).size).toBe(3);
+    for (const uid of uids) expect(uid).toContain('tarjeta-1');
+    expect(valuesOf(build({ name: 'Otra', dueDay: 30 }, new Date('2027-03-01T00:00:00Z')).text, 'UID')).toEqual(uids);
+    for (const other of valuesOf(build({ id: 'tarjeta-2' }).text, 'UID')) expect(uids).not.toContain(other);
   });
 
   it.each([

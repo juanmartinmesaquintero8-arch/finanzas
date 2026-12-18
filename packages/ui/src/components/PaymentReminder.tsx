@@ -5,7 +5,7 @@ import styles from './CreditCards.module.css';
 import ui from './ui.module.css';
 
 /**
- * Botón que descarga el recordatorio de pago de una tarjeta. La app no puede saber si se guardó en el calendario:
+ * Botón que descarga los recordatorios de pago de una tarjeta. La app no puede saber si se guardó en el calendario:
  * después de tocarlo solo explica qué sigue.
  */
 export function PaymentReminder({ cardName, onRemind }: { cardName: string; onRemind: () => void }) {
@@ -27,7 +27,7 @@ export function PaymentReminder({ cardName, onRemind }: { cardName: string; onRe
       <div role="status">
         {state === 'downloaded' && (
           <p className={styles.reminderText}>
-            Abre el archivo que se descargó y guárdalo en tu calendario. Si cambia el día de pago, borra el recordatorio viejo y agrégalo otra vez.
+            Abre el archivo que se descargó y guárdalo en tu calendario: son tres recordatorios. Si cambia el día de pago o lo descargas otra vez, borra primero los tres anteriores.
           </p>
         )}
       </div>

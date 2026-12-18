@@ -1,4 +1,3 @@
-import { nextPaymentDate } from '@finanzas/domain';
 import { todayISO, type CardView } from '@finanzas/ui';
 import { isoDay, parseDay } from './support';
 
@@ -10,12 +9,23 @@ export interface TextFile {
 
 export type ReminderCard = Pick<CardView, 'id' | 'name' | 'dueDay'>;
 
-/** Cuándo suena: 5 días antes, 1 día antes y a la hora del evento. */
-const ALARMS = ['-P5D', '-P1D', 'PT0S'];
+interface Reminder {
+  daysBefore: number;
+  /** Lo que va antes del nombre de la tarjeta. */
+  text: string;
+}
+
+/** Un evento por recordatorio, cada uno en su día: hay calendarios que descartan los avisos de dentro de un evento. */
+const REMINDERS: readonly Reminder[] = [
+  { daysBefore: 5, text: 'En 5 días vence el pago de' },
+  { daysBefore: 1, text: 'Mañana vence el pago de' },
+  { daysBefore: 0, text: 'Hoy es el último día para pagar' },
+];
 const DESCRIPTION = 'Abre Mis Finanzas para ver cuánto pagar.';
 
 /** Todo mes tiene al menos estos días: hasta aquí el día de pago nunca se ajusta. */
 const SHORTEST_MONTH = 28;
+const LONGEST_MONTH = 31;
 /** Largo máximo de una línea según el estándar, en octetos y sin el fin de línea. */
 const MAX_LINE_OCTETS = 75;
 const MAX_FILE_NAME = 40;
@@ -50,15 +60,29 @@ function fold(line: string): string {
 }
 
 /**
- * Cada mes el día de pago; si el mes es más corto, su último día, como las fechas de pago de la app.
- * Con `BYMONTHDAY=30` a secas, el calendario se saltaría febrero: se toma el último que exista desde el 28.
+ * Día del mes en que suena: positivo desde el comienzo; negativo desde el final (-1 es el último día).
+ * Con pago del 1 al 28, y el 31, es exacto todos los meses. Con pago el 29 o el 30 se cuenta desde el final como si todo
+ * mes tuviera 31 días: en los más cortos suena 1 o 2 días antes de lo previsto, pero nunca se salta un mes ni llega tarde.
+ * (La regla exacta necesita BYSETPOS, y un calendario que no la entienda repetiría el evento varios días seguidos.)
  */
-function monthlyRule(dueDay: number): string {
-  // «El último día del mes» tiene su propia forma, que entienden más calendarios que BYSETPOS.
-  if (dueDay === 31) return 'FREQ=MONTHLY;BYMONTHDAY=-1';
-  if (dueDay <= SHORTEST_MONTH) return `FREQ=MONTHLY;BYMONTHDAY=${dueDay}`;
-  const days = Array.from({ length: dueDay - SHORTEST_MONTH + 1 }, (_, i) => SHORTEST_MONTH + i);
-  return `FREQ=MONTHLY;BYMONTHDAY=${days.join(',')};BYSETPOS=-1`;
+function monthDayFor(dueDay: number, daysBefore: number): number {
+  if (dueDay > SHORTEST_MONTH) return dueDay - daysBefore - LONGEST_MONTH - 1;
+  const day = dueDay - daysBefore;
+  return day > 0 ? day : day - 1;
+}
+
+/** Primera fecha con ese día del mes que no ha pasado; hoy cuenta. */
+function firstDate(monthDay: number, today: Date): Date {
+  const inMonth = (month: number) =>
+    new Date(monthDay > 0 ? Date.UTC(today.getUTCFullYear(), month, monthDay) : Date.UTC(today.getUTCFullYear(), month + 1, monthDay + 1));
+  const thisMonth = inMonth(today.getUTCMonth());
+  return thisMonth >= today ? thisMonth : inMonth(today.getUTCMonth() + 1);
+}
+
+/** Lo que se lee al sonar. Con pago el 29 o el 30 se dice la fecha: «mañana» sería falso en los meses cortos. */
+function titleFor({ name, dueDay }: ReminderCard, reminder: Reminder): string {
+  if (dueDay > SHORTEST_MONTH && dueDay < LONGEST_MONTH) return `El pago de ${name} vence el ${dueDay} (en febrero, el último día)`;
+  return `${reminder.text} ${name}`;
 }
 
 function fileNameFor(cardName: string): string {
@@ -73,34 +97,46 @@ function fileNameFor(cardName: string): string {
   return `recordatorio-pago-${slug || 'tarjeta'}.ics`;
 }
 
-/**
- * Recordatorio mensual del pago de una tarjeta, para el calendario del celular (iCalendar, RFC 5545).
- * Función pura: todo depende de la tarjeta y de `now`. Las horas van sin zona, así suena a las 9:00 donde esté el celular.
- * No lleva montos: cambian cada mes y el texto puede verse con la pantalla bloqueada.
- */
-export function buildPaymentReminder(card: ReminderCard, now: Date): TextFile {
-  const first = isoDay(nextPaymentDate(parseDay(todayISO(now)), card.dueDay)).replace(/-/g, '');
+/** Un evento mensual a las 9:00, sin zona: suena a esa hora donde esté el celular. */
+function eventLines(card: ReminderCard, reminder: Reminder, now: Date): string[] {
+  const monthDay = monthDayFor(card.dueDay, reminder.daysBefore);
+  const first = isoDay(firstDate(monthDay, parseDay(todayISO(now)))).replace(/-/g, '');
   const stamp = now.toISOString().replace(/[-:]|\.\d{3}/g, '');
-  const title = escapeText(`Último día para pagar ${card.name}`);
-  const lines = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//Mis Finanzas//Recordatorio de pago//ES',
-    'CALSCALE:GREGORIAN',
+  const title = escapeText(titleFor(card, reminder));
+  return [
     'BEGIN:VEVENT',
-    // Siempre el mismo para la tarjeta: un calendario que lo respete reemplaza el evento en vez de repetirlo.
-    `UID:${escapeText(`pago-${card.id}@mis-finanzas`)}`,
+    // Siempre el mismo para la tarjeta y el recordatorio: un calendario que lo respete reemplaza el evento en vez de repetirlo.
+    `UID:${escapeText(`pago-${card.id}-${reminder.daysBefore}@mis-finanzas`)}`,
     `DTSTAMP:${stamp}`,
     // Sin SEQUENCE: exigiría guardar cuántas veces se descargó. A igual SEQUENCE, gana el DTSTAMP más nuevo.
     `LAST-MODIFIED:${stamp}`,
     `DTSTART:${first}T090000`,
     `DTEND:${first}T093000`,
-    `RRULE:${monthlyRule(card.dueDay)}`,
+    `RRULE:FREQ=MONTHLY;BYMONTHDAY=${monthDay}`,
     `SUMMARY:${title}`,
     `DESCRIPTION:${escapeText(DESCRIPTION)}`,
     'TRANSP:TRANSPARENT',
-    ...ALARMS.flatMap((trigger) => ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${title}`, `TRIGGER:${trigger}`, 'END:VALARM']),
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${title}`,
+    'TRIGGER:PT0S',
+    'END:VALARM',
     'END:VEVENT',
+  ];
+}
+
+/**
+ * Recordatorios mensuales del pago de una tarjeta, para el calendario del celular (iCalendar, RFC 5545).
+ * Función pura: todo depende de la tarjeta y de `now`.
+ * No lleva montos: cambian cada mes y el texto puede verse con la pantalla bloqueada.
+ */
+export function buildPaymentReminder(card: ReminderCard, now: Date): TextFile {
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Mis Finanzas//Recordatorio de pago//ES',
+    'CALSCALE:GREGORIAN',
+    ...REMINDERS.flatMap((reminder) => eventLines(card, reminder, now)),
     'END:VCALENDAR',
   ];
   return { text: lines.map((line) => `${fold(line)}\r\n`).join(''), fileName: fileNameFor(card.name) };

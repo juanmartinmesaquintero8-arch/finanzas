@@ -30,11 +30,14 @@ test('aviso de pago: sin conexión avisa en Inicio, descarga el recordatorio y d
   await download.saveAs(file);
   const ics = await readFile(file, 'utf8');
   expect(ics).toMatch(/^BEGIN:VCALENDAR\r\n[\s\S]*END:VCALENDAR\r\n$/);
-  for (const line of ['DTSTAMP:20260412T170000Z', 'DTSTART:20260415T090000', 'RRULE:FREQ=MONTHLY;BYMONTHDAY=15', 'SUMMARY:Último día para pagar Visa de ejemplo', 'TRIGGER:-P5D', 'TRIGGER:-P1D', 'TRIGGER:PT0S']) {
-    expect(ics).toContain(`\r\n${line}\r\n`);
-  }
+  // Tres eventos, cada uno en su día: hay calendarios que no respetan los avisos de dentro del evento.
+  const values = (key: string) => ics.split('\r\n').filter((l) => l.startsWith(`${key}:`)).map((l) => l.slice(key.length + 1));
+  expect(values('DTSTAMP')).toEqual(Array(3).fill('20260412T170000Z'));
+  expect(values('DTSTART')).toEqual(['20260510T090000', '20260414T090000', '20260415T090000']); // El de 5 días antes ya pasó este mes.
+  expect(values('RRULE')).toEqual([10, 14, 15].map((day) => `FREQ=MONTHLY;BYMONTHDAY=${day}`));
+  expect(values('SUMMARY')).toEqual(['En 5 días vence el pago de Visa de ejemplo', 'Mañana vence el pago de Visa de ejemplo', 'Hoy es el último día para pagar Visa de ejemplo']);
   expect(ics).not.toMatch(/\$|18[.,]?000/);
-  await expect(page.getByText(/^Abre el archivo que se descargó y guárdalo en tu calendario\./)).toBeVisible();
+  await expect(page.getByText(/^Abre el archivo que se descargó y guárdalo en tu calendario: son tres recordatorios\./)).toBeVisible();
 
   // 3) Desde el aviso se llega directo a pagar esa tarjeta; la dirección queda limpia.
   await page.goto('./');
