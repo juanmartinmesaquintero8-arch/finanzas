@@ -58,6 +58,13 @@ describe('Inicio: aviso de pago de tarjeta', () => {
     fireEvent(document, new Event('visibilitychange'));
     expect(await screen.findByText('vence hoy')).toBeInTheDocument();
   });
+
+  it('si el aviso no se puede calcular, el resto de Inicio sigue funcionando', async () => {
+    vi.spyOn(services.summary, 'paymentAlerts').mockRejectedValue(new Error('sin cálculo'));
+    await renderWithServices(<HomeScreen />, services);
+    expect(await screen.findByText('Saldo Real Disponible')).toBeInTheDocument();
+    expect(banner()).toBeNull();
+  });
 });
 
 describe('Programados: llegar desde el aviso', () => {

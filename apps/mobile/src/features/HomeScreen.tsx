@@ -18,7 +18,8 @@ export function HomeScreen() {
     async (s) => {
       const [projection, paymentAlerts, hasSample, reminderDue, lastBackupAt, spending, cardDebt] = await Promise.all([
         s.summary.projection(horizonEnd(horizon, s.today())),
-        s.summary.paymentAlerts(),
+        // Igual que el gasto, más abajo: un fallo aquí no debe dejar sin Inicio.
+        s.summary.paymentAlerts().catch(() => []),
         s.data.hasSample(),
         s.backup.reminderDue(),
         s.backup.lastBackupAt(),
