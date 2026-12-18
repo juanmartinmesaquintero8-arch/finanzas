@@ -40,7 +40,9 @@ las tarjetas y sus fechas, y aquí los datos no salen del celular. El calendario
 - La fecha es la de lo más antiguo que falta por pagar. Con algo vencido, el mínimo también lo incluye.
 - Primero lo vencido y después lo más próximo. Se ven dos tarjetas; las demás se abren con «Ver … más».
 - Lo vencido cambia de ícono, de palabra y de color: no depende solo del color.
-- Al volver a la app otro día, Inicio se actualiza con la fecha nueva.
+- Al volver a la app otro día, o si pasa la medianoche con la app a la vista, Inicio se actualiza con la fecha nueva.
+- Si los datos de una tarjeta no se pueden leer, una nota neutra lo dice («No pudimos revisar el pago de Visa Azul.
+  Míralo en Tarjetas.») y las demás tarjetas avisan igual. Callar parecería «no debes nada».
 
 ## 5. Límites
 
@@ -62,4 +64,5 @@ las tarjetas y sus fechas, y aquí los datos no salen del celular. El calendario
 4. A 6 días no hay aviso; a 5, 1 y 0 sí; vencido sí; con mínimo 0 o ya pagado, no.
 5. El monto del aviso es igual al «Pago mínimo» de la tarjeta, al peso.
 6. El botón del aviso abre «Pagar tarjeta» de esa tarjeta, y después de pagar el mínimo el aviso desaparece.
-7. Inicio no hace lecturas nuevas a la base de datos por este aviso.
+7. Con una tarjeta dañada, las demás siguen avisando y la dañada se nombra; la siguiente carga lo intenta otra vez.
+8. Inicio no hace lecturas nuevas a la base de datos por este aviso.

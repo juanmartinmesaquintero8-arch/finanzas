@@ -66,6 +66,8 @@ describe('abrir directo en «Pagar tarjeta»', () => {
     show([card(), red], { initialPayCardId: 'c2' });
     expect(await screen.findByLabelText('¿Cuánto pagaste?')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Roja/ })).toBeInTheDocument();
+    // El lector de pantalla empieza en el formulario, no arriba de la página.
+    expect(screen.getByRole('form', { name: 'Pagar tarjeta Roja' })).toHaveFocus();
     await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
     expect(screen.getAllByRole('listitem').length).toBeGreaterThanOrEqual(2);
   });

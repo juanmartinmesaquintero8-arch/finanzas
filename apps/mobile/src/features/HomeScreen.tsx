@@ -16,10 +16,8 @@ export function HomeScreen() {
   const today = useToday();
   const { data, error } = useLive(
     async (s) => {
-      const [projection, paymentAlerts, hasSample, reminderDue, lastBackupAt, spending, cardDebt] = await Promise.all([
+      const [projection, hasSample, reminderDue, lastBackupAt, spending, cardDebt] = await Promise.all([
         s.summary.projection(horizonEnd(horizon, s.today())),
-        // Igual que el gasto, más abajo: un fallo aquí no debe dejar sin Inicio.
-        s.summary.paymentAlerts().catch(() => []),
         s.data.hasSample(),
         s.backup.reminderDue(),
         s.backup.lastBackupAt(),
@@ -27,16 +25,27 @@ export function HomeScreen() {
         s.spending.month(undefined).catch(() => null),
         s.cards.debtSummary(),
       ]);
-      return { projection, paymentAlerts, hasSample, reminderDue, lastBackupAt, spending, cardDebt };
+      return { projection, hasSample, reminderDue, lastBackupAt, spending, cardDebt };
     },
     [horizon, today],
   );
+  // Aparte: un fallo aquí no deja sin Inicio, y un fallo en lo demás no esconde un pago por vencer. null: no se pudo revisar.
+  const { data: review } = useLive((s) => s.summary.paymentAlerts().catch(() => null), [today]);
   const services = useServices();
 
-  if (error && !data) return <p role="alert" className={ui.alert}>{error}</p>;
-  if (!data) return <p className={ui.empty}>Cargando…</p>;
+  const paymentAlerts = review !== undefined && <PaymentAlerts review={review} today={today} payHref={routes.payCard} cardsHref={routes.scheduledCards} />;
+  if (error && !data) {
+    return (
+      <>
+        {paymentAlerts}
+        <p role="alert" className={ui.alert}>{error}</p>
+      </>
+    );
+  }
+  // Se espera a los dos: el aviso no debe empujar lo que ya se está leyendo.
+  if (!data || review === undefined) return <p className={ui.empty}>Cargando…</p>;
 
-  const { projection, paymentAlerts, hasSample, reminderDue, lastBackupAt, spending, cardDebt } = data;
+  const { projection, hasSample, reminderDue, lastBackupAt, spending, cardDebt } = data;
   if (projection.accounts.length === 0) {
     return <WelcomeCard onLoadSample={() => services.data.loadSample()} />;
   }
@@ -53,7 +62,7 @@ export function HomeScreen() {
           </button>
         </section>
       )}
-      <PaymentAlerts alerts={paymentAlerts} today={today} payHref={routes.payCard} />
+      {paymentAlerts}
       <AvailableBalanceCard projection={projection} horizon={horizon} horizonHref={routes.homeHorizon} />
       <ExpectedIncomeNote
         expectedIncome={projection.expectedIncome}

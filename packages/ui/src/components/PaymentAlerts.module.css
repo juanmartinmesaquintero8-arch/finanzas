@@ -29,6 +29,21 @@
   color: var(--expense);
 }
 
+/* Ni urgente ni «todo bien»: un tono neutro para lo que no se pudo revisar. */
+.unchecked {
+  background: var(--neutral-soft);
+  color: var(--text);
+}
+
+.unchecked .pay {
+  border-color: currentColor;
+}
+
+.note {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
 .icon {
   flex: none;
 }
@@ -85,20 +100,18 @@
   justify-content: center;
   gap: 6px;
   min-height: 44px;
+  border: 0;
   border-radius: var(--radius-sm);
+  background: none;
   color: var(--muted);
   font-weight: 700;
   cursor: pointer;
-}
-
-.more::-webkit-details-marker {
-  display: none;
 }
 
 .more svg {
   transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-details[open] > .more svg {
+.more[aria-expanded='true'] svg {
   transform: rotate(180deg);
 }

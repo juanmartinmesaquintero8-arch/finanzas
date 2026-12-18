@@ -13,6 +13,13 @@ export interface CardPaymentAlert {
   minimumPayment: string;
 }
 
+/** Lo que Inicio dice de los pagos de tarjeta. Una tarjeta que no se pudo revisar se nombra: callar parecería «no debes nada». */
+export interface CardPaymentReview {
+  /** En orden de urgencia. */
+  alerts: CardPaymentAlert[];
+  unchecked: { cardId: string; cardName: string }[];
+}
+
 /** Lo que sigue al nombre de la tarjeta: «vence en 3 días», «vence mañana», «vence hoy», «venció el 18 dic». */
 export function paymentAlertText({ overdue, daysLeft, dueDate }: CardPaymentAlert, today: string): string {
   if (overdue) return `venció el ${formatDueDate(dueDate, today)}`;

@@ -39,6 +39,7 @@ test('aviso de pago: sin conexión avisa en Inicio, descarga el recordatorio y d
   // 3) Desde el aviso se llega directo a pagar esa tarjeta; la dirección queda limpia.
   await page.goto('./');
   await pay.click();
+  await expect(page.getByRole('form', { name: 'Pagar tarjeta Visa de ejemplo' })).toBeFocused();
   await page.getByLabel('¿Cuánto pagaste?').fill('18000');
   await expect(page).toHaveURL(/\/programados\/?\?tipo=tarjetas$/);
   await page.getByRole('button', { name: 'Continuar' }).click();

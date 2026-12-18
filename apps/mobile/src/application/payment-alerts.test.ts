@@ -1,6 +1,7 @@
 import { deleteDB } from 'idb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openFinanzasDb, type FinanzasDb } from '@/data/database';
+import { IdbCreditCardRepository } from '@/data/idb-card.repository';
 import { createServices, type AppServices } from './create-services';
 
 let dbName = '';
@@ -43,9 +44,9 @@ const pay = (cardId: string, amount: string, paidOn: string) =>
 
 describe('avisos de pago para Inicio', () => {
   it('sin tarjetas o sin nada que pagar no hay avisos', async () => {
-    expect(await s.summary.paymentAlerts()).toEqual([]);
+    expect(await s.summary.paymentAlerts()).toEqual({ alerts: [], unchecked: [] });
     await ok(s.cards.createCard({ name: 'Azul', dueDay: 12, cutDay: 2, paymentAccountId: accountId, feeKind: 'NONE' }));
-    expect(await s.summary.paymentAlerts()).toEqual([]);
+    expect(await s.summary.paymentAlerts()).toEqual({ alerts: [], unchecked: [] });
   });
 
   it('avisa desde 5 días antes, el mismo día y después, con el mismo «Pago mínimo» de la tarjeta', async () => {
@@ -54,22 +55,22 @@ describe('avisos de pago para Inicio', () => {
       setToday(day);
       const [card] = await s.cards.list();
       const expected = { cardId, cardName: 'Azul', dueDate: '2026-12-18', daysLeft, overdue: day > '2026-12-18', minimumPayment: card!.statement!.minimumPayment };
-      expect(await s.summary.paymentAlerts(), day).toEqual(daysLeft === null ? [] : [expected]);
+      expect((await s.summary.paymentAlerts()).alerts, day).toEqual(daysLeft === null ? [] : [expected]);
     }
     // Ya se facturó la segunda cuota: el mínimo suma lo vencido y lo del periodo.
-    expect((await s.summary.paymentAlerts())[0]!.minimumPayment).toBe('200000');
+    expect((await s.summary.paymentAlerts()).alerts[0]!.minimumPayment).toBe('200000');
   });
 
   it('un pago parcial baja el monto y pagar el mínimo quita el aviso', async () => {
     const cardId = await cardWithPurchase('Azul');
     setToday('2026-12-16');
-    expect((await s.summary.paymentAlerts())[0]).toMatchObject({ minimumPayment: '100000' });
+    expect((await s.summary.paymentAlerts()).alerts[0]).toMatchObject({ minimumPayment: '100000' });
     await pay(cardId, '40000', '2026-12-15');
-    expect((await s.summary.paymentAlerts())[0]).toMatchObject({ minimumPayment: '60000' });
+    expect((await s.summary.paymentAlerts()).alerts[0]).toMatchObject({ minimumPayment: '60000' });
     await pay(cardId, '60000', '2026-12-16');
-    expect(await s.summary.paymentAlerts()).toEqual([]);
+    expect(await s.summary.paymentAlerts()).toEqual({ alerts: [], unchecked: [] });
     setToday('2026-12-19');
-    expect(await s.summary.paymentAlerts()).toEqual([]);
+    expect(await s.summary.paymentAlerts()).toEqual({ alerts: [], unchecked: [] });
   });
 
   it('varias tarjetas: primero la vencida, luego la fecha más próxima y, si empatan, por nombre', async () => {
@@ -78,7 +79,7 @@ describe('avisos de pago para Inicio', () => {
     await cardWithPurchase('Lila', { dueDay: 18 });
     await cardWithPurchase('Azul', { dueDay: 18 });
     setToday('2026-12-17');
-    expect((await s.summary.paymentAlerts()).map((a) => a.cardName)).toEqual(['Roja', 'Azul', 'Lila', 'Verde']);
+    expect((await s.summary.paymentAlerts()).alerts.map((a) => a.cardName)).toEqual(['Roja', 'Azul', 'Lila', 'Verde']);
   });
 
   it('usa lo que Inicio ya leyó para la proyección: ninguna lectura nueva a la base', async () => {
@@ -87,9 +88,46 @@ describe('avisos de pago para Inicio', () => {
     await s.summary.projection('2026-12-31');
     const reads = vi.spyOn(db, 'transaction');
     const direct = [vi.spyOn(db, 'getAll'), vi.spyOn(db, 'getAllFromIndex')];
-    expect(await s.summary.paymentAlerts()).toHaveLength(1);
+    expect((await s.summary.paymentAlerts()).alerts).toHaveLength(1);
     await s.summary.paymentAlerts();
     for (const spy of [reads, ...direct]) expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe('cuando algo falla', () => {
+  /** Daña en la base el pago de una tarjeta: dice que pagó más capital del que tiene la cuota. */
+  async function corrupt(cardId: string) {
+    await pay(cardId, '40000', '2026-12-15');
+    const stored = (await db.getAll('cardPayments')).find((p) => p.cardId === cardId)!;
+    const text = JSON.stringify(stored, (_, v: unknown) => (typeof v === 'bigint' ? `#${v}` : v)).replaceAll('40000', '140000');
+    await db.put('cardPayments', JSON.parse(text, (_, v: unknown) => (typeof v === 'string' && v.startsWith('#') ? BigInt(v.slice(1)) : v)) as typeof stored);
+    s.bus.emit();
+    return stored;
+  }
+
+  it('una tarjeta con datos dañados no esconde el aviso de las demás, y se dice cuál no se pudo revisar', async () => {
+    const broken = await cardWithPurchase('Dañada');
+    await cardWithPurchase('Azul');
+    setToday('2026-12-16');
+    const good = await corrupt(broken);
+    const { alerts, unchecked } = await s.summary.paymentAlerts();
+    expect(alerts.map((a) => a.cardName)).toEqual(['Azul']);
+    expect(unchecked).toEqual([{ cardId: broken, cardName: 'Dañada' }]);
+
+    // Corregido el dato, la nota se va.
+    await db.put('cardPayments', good);
+    s.bus.emit();
+    expect((await s.summary.paymentAlerts()).unchecked).toEqual([]);
+  });
+
+  it('si falla la lectura, la siguiente carga lo intenta otra vez, también para la proyección', async () => {
+    await cardWithPurchase('Azul');
+    setToday('2026-12-16');
+    vi.spyOn(IdbCreditCardRepository.prototype, 'findAll').mockRejectedValueOnce(new Error('lectura'));
+    const [alerts, projection] = await Promise.allSettled([s.summary.paymentAlerts(), s.summary.projection('2026-12-31')]);
+    expect([alerts.status, projection.status]).toEqual(['rejected', 'rejected']);
+    expect((await s.summary.paymentAlerts()).alerts).toHaveLength(1);
+    expect((await s.summary.projection('2026-12-31')).commitments).not.toHaveLength(0);
   });
 });
 

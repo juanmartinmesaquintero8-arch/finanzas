@@ -21,7 +21,7 @@ export function ScheduledPage() {
   const params = useSearchParams();
   const kind = kindOf(params.get('tipo'));
   const payCardId = params.get('pagar') ?? undefined;
-  const { data } = useLive(
+  const { data, error } = useLive(
     async (s) => {
       const [items, cards, accounts] = await Promise.all([
         kind === 'cards' ? [] : kind === 'incomes' ? s.scheduledIncomes.list() : s.scheduled.list(),
@@ -38,6 +38,7 @@ export function ScheduledPage() {
     if (opened) router.replace(routes.scheduledCards, { scroll: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened]);
+  if (error && !data) return <p role="alert" className={ui.alert}>{error}</p>;
   if (!data) return <p className={ui.empty}>Cargando…</p>;
   return (
     <>

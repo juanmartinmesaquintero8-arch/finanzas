@@ -59,11 +59,34 @@ describe('Inicio: aviso de pago de tarjeta', () => {
     expect(await screen.findByText('vence hoy')).toBeInTheDocument();
   });
 
-  it('si el aviso no se puede calcular, el resto de Inicio sigue funcionando', async () => {
+  it('si pasa la medianoche con la app a la vista, se actualiza sola', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      now = new Date('2026-12-18T04:59:30Z'); // 17 de diciembre, 11:59 p. m. en Colombia.
+      await renderWithServices(<HomeScreen />, services);
+      expect(await screen.findByText('vence mañana')).toBeInTheDocument();
+      now = new Date('2026-12-18T05:00:30Z');
+      act(() => void vi.advanceTimersByTime(60_000));
+      expect(await screen.findByText('vence hoy')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('si el aviso no se puede calcular, lo dice y el resto de Inicio sigue funcionando', async () => {
     vi.spyOn(services.summary, 'paymentAlerts').mockRejectedValue(new Error('sin cálculo'));
     await renderWithServices(<HomeScreen />, services);
     expect(await screen.findByText('Saldo Real Disponible')).toBeInTheDocument();
-    expect(banner()).toBeNull();
+    expect(banner()).toHaveTextContent('No pudimos revisar tus pagos de tarjeta. Míralos en Tarjetas.');
+    expect(within(banner()!).getByRole('link', { name: 'Ver Tarjetas' })).toHaveAttribute('href', '/programados?tipo=tarjetas');
+  });
+
+  it('si los datos dañados de una tarjeta impiden calcular el saldo, los avisos de pago siguen a la vista', async () => {
+    now = new Date('2026-12-15T15:00:00Z');
+    vi.spyOn(services.summary, 'projection').mockRejectedValue(new Error('datos dañados'));
+    await renderWithServices(<HomeScreen />, services);
+    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos leer tus datos. Intenta de nuevo.');
+    expect(await screen.findByRole('region', { name: 'Pagos de tarjeta' })).toHaveTextContent('Visa Azul vence en 3 días');
   });
 });
 
@@ -81,6 +104,15 @@ describe('Programados: llegar desde el aviso', () => {
     await renderWithServices(<ScheduledPage />, services);
     expect(await screen.findByRole('heading', { name: 'Visa Azul' })).toBeInTheDocument();
     expect(router.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe('Programados: si no se puede leer', () => {
+  it('lo dice, en vez de quedarse en «Cargando…»', async () => {
+    search = 'tipo=tarjetas';
+    vi.spyOn(services.cards, 'list').mockRejectedValue(new Error('datos dañados'));
+    await renderWithServices(<ScheduledPage />, services);
+    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos leer tus datos. Intenta de nuevo.');
   });
 });
 

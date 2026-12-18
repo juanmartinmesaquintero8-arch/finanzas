@@ -49,11 +49,17 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
   const amountRef = useRef<HTMLInputElement>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
   const backToForm = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const errorId = useId();
   const { pending, error, setError, submit } = useSubmit((notice) => {
     setPaymentId(newPaymentId());
     onDone(notice ?? PAID);
   });
+
+  // Al abrir, el foco va al formulario (no al monto, que abriría el teclado): el lector de pantalla dice qué tarjeta se paga.
+  useEffect(() => {
+    formRef.current?.focus({ preventScroll: true });
+  }, []);
 
   // Al volver del desglose, se sigue escribiendo en el monto.
   useEffect(() => {
@@ -168,7 +174,7 @@ export function CardPaymentForm({ card, accounts, today, api, onDone, onCancel }
   }
 
   return (
-    <form className={`${ui.card} ${form.form} ${styles.tall}`} onSubmit={handleContinue} noValidate aria-label={`Pagar tarjeta ${card.name}`}>
+    <form ref={formRef} tabIndex={-1} className={`${ui.card} ${form.form} ${styles.tall}`} onSubmit={handleContinue} noValidate aria-label={`Pagar tarjeta ${card.name}`}>
       <div className={styles.head}>
         <h2 className={styles.name}>{card.name}</h2>
         <p className={styles.next}>Debes en total {money(card.debt)}</p>

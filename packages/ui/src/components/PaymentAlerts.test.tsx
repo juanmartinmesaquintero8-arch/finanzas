@@ -1,14 +1,15 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import type { CardPaymentAlert } from '../lib/payment-alerts';
+import type { CardPaymentAlert, CardPaymentReview } from '../lib/payment-alerts';
 import { PaymentAlerts } from './PaymentAlerts';
 
 const TODAY = '2026-12-15';
 const alert = (name: string, over: Partial<CardPaymentAlert> = {}): CardPaymentAlert => ({
   cardId: name.toLowerCase(), cardName: name, dueDate: '2026-12-18', daysLeft: 3, overdue: false, minimumPayment: '136000', ...over,
 });
-const show = (alerts: CardPaymentAlert[]) => render(<PaymentAlerts alerts={alerts} today={TODAY} payHref={(id) => `/pagar/${id}`} />);
+const show = (alerts: CardPaymentAlert[], unchecked: string[] = []) => showReview({ alerts, unchecked: unchecked.map((cardName) => ({ cardId: cardName, cardName })) });
+const showReview = (review: CardPaymentReview | null) => render(<PaymentAlerts review={review} today={TODAY} payHref={(id) => `/pagar/${id}`} cardsHref="/tarjetas" />);
 
 describe('PaymentAlerts', () => {
   it('sin avisos no ocupa espacio', () => {
@@ -52,11 +53,42 @@ describe('PaymentAlerts', () => {
   it.each([
     [3, 'Ver 1 tarjeta más'],
     [5, 'Ver 3 tarjetas más'],
-  ])('con %i tarjetas muestra las dos más urgentes y guarda las demás tras «%s»', async (count, label) => {
+  ])('con %i tarjetas muestra las dos más urgentes; «%s» abre las demás y pasa a decir «Ver menos»', async (count, label) => {
     show(Array.from({ length: count }, (_, i) => alert(`T${i}`)));
-    expect(screen.getByRole('link', { name: 'Pagar tarjeta T1' })).toBeVisible();
-    expect(screen.getByText(`Pagar`, { selector: '[aria-label="Pagar tarjeta T2"]' })).not.toBeVisible();
-    await userEvent.click(screen.getByText(label));
-    expect(screen.getByRole('link', { name: 'Pagar tarjeta T2' })).toBeVisible();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    const more = screen.getByRole('button', { name: label });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(more);
+    expect(screen.getAllByRole('link')).toHaveLength(count);
+    expect(more).toHaveTextContent('Ver menos');
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+    expect(more).toHaveFocus();
+    await userEvent.click(more);
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(more).toHaveTextContent(label);
+  });
+});
+
+describe('PaymentAlerts: cuando algo no se pudo revisar', () => {
+  it.each([
+    [['Roja'], 'No pudimos revisar el pago de Roja. Míralo en Tarjetas.'],
+    [['Roja', 'Verde'], 'No pudimos revisar el pago de 2 tarjetas. Míralo en Tarjetas.'],
+  ])('%j: lo dice en una sola nota, con un enlace, sin esconder el aviso de las demás', (names, text) => {
+    show([alert('Azul')], names);
+    const region = screen.getByRole('region', { name: 'Pagos de tarjeta' });
+    expect(region).toHaveTextContent('Azul vence en 3 días');
+    expect(within(region).getByText(text)).toBeInTheDocument();
+    expect(within(region).getByRole('link', { name: 'Ver Tarjetas' })).toHaveAttribute('href', '/tarjetas');
+  });
+
+  it('se ve aunque no haya ningún aviso', () => {
+    show([], ['Roja']);
+    expect(screen.getByText('No pudimos revisar el pago de Roja. Míralo en Tarjetas.')).toBeInTheDocument();
+  });
+
+  it('si no se pudo revisar ninguna, una nota general', () => {
+    showReview(null);
+    expect(screen.getByText('No pudimos revisar tus pagos de tarjeta. Míralos en Tarjetas.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ver Tarjetas' })).toHaveAttribute('href', '/tarjetas');
   });
 });
