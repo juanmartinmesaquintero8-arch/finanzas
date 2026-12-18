@@ -7,6 +7,7 @@ import { cardStatement } from './card-statement';
 import { buildInstallmentPlan } from './installments';
 import { cop, d, nu } from './nu.fixtures';
 import { paymentPreview } from './payment-allocation';
+import { paymentsByMonth, upcomingPayments } from './upcoming-payments';
 
 const card = nu();
 const ON = d('2026-11-01');
@@ -91,5 +92,20 @@ describe.each([
 
   bench('desglose del pago máximo', () => {
     paymentPreview(card, purchases, none, ON, max, snapshot);
+  });
+});
+
+// «Próximos meses»: se calcula al abrir la vista; con 1.000 compras a 72 cuotas (el máximo) debe sentirse inmediato.
+describe('próximos meses de 1.000 compras', () => {
+  const short = purchasesOf(1_000);
+  const paid = monthlyPayments(short);
+  const long = short.map((p) => CardPurchase.create({ ...p.toProps(), installments: 72 }));
+
+  bench('a 12 cuotas, con 9 pagos', () => {
+    paymentsByMonth([{ cardId: 'c1', payments: upcomingPayments(card, short, paid, ON) }]);
+  });
+
+  bench('a 72 cuotas, sin pagos', () => {
+    paymentsByMonth([{ cardId: 'c1', payments: upcomingPayments(card, long, [], ON) }]);
   });
 });

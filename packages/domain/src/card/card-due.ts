@@ -81,7 +81,7 @@ function feesPaid(payments: readonly CardPayment[]): Map<YearMonth, bigint> {
 }
 
 /** Cuotas de manejo hasta `to` con lo que falta de cada una (las pagadas por completo no salen). */
-function feesOwed(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], to: Date) {
+export function feesOwed(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], to: Date) {
   const paid = feesPaid(payments);
   return cardFeesDue(card, purchases, BEGINNING, to)
     .map((fee) => ({ ...fee, amount: fee.amount.subtract(Money.of(paid.get(fee.month) ?? 0n, fee.amount.currency)) }))
