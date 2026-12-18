@@ -193,10 +193,13 @@ function MonthDetail({ month, cards, grouped, today }: { month: CardMonthView; c
   );
 }
 
+/** Desde cuántas líneas se deja de dibujar lo que no está a la vista. */
+const LONG_LIST = 60;
+
 function PaymentLines({ payment, label, today }: { payment: CardMonthPaymentView; label: string; today: string }) {
   return (
     <>
-      <ul className={styles.lines} aria-label={label}>
+      <ul className={payment.lines.length > LONG_LIST ? `${styles.lines} ${styles.long}` : styles.lines} aria-label={label}>
         {payment.lines.map((line, i) => {
           const { label: what, detail } = lineText(line, payment.dueDate, today);
           return (

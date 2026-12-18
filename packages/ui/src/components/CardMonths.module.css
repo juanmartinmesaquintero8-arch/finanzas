@@ -167,7 +167,6 @@
   padding: 0;
 }
 
-/* Con miles de compras, las líneas que no se ven no se dibujan. */
 .line {
   display: flex;
   flex-wrap: wrap;
@@ -176,6 +175,10 @@
   column-gap: 12px;
   padding: 10px 0;
   border-top: 1px solid var(--border);
+}
+
+/* Con cientos de compras, las líneas que no se ven no se dibujan. */
+.long .line {
   content-visibility: auto;
   contain-intrinsic-size: auto 64px;
 }
