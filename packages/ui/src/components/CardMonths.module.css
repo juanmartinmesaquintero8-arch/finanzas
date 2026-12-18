@@ -1,0 +1,256 @@
+/* Próximos meses: barras en HTML y CSS, un solo tono para el mes elegido y el resto en gris. */
+.back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  margin-left: -6px;
+  padding: 0 14px 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: -8px;
+}
+
+.title {
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+/* Recibe el foco solo para que el lector de pantalla empiece aquí: no es un control. */
+.title:focus {
+  outline: none;
+}
+
+.cardName {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.help {
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-wrap: pretty;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* La tira llega al borde de la tarjeta: la barra cortada muestra que se puede deslizar. */
+.bars {
+  position: relative;
+  display: flex;
+  margin: 0 -16px;
+  padding: 0 12px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.bar {
+  flex: 1 0 48px;
+  max-width: 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: pointer;
+}
+
+.bar:focus-visible {
+  outline-offset: -3px;
+}
+
+.plot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  height: 112px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fill {
+  display: block;
+  width: 22px;
+  border-radius: 4px 4px 0 0;
+  background: var(--muted);
+  opacity: 0.75;
+}
+
+@media (hover: hover) {
+  .bar:hover .fill {
+    opacity: 1;
+  }
+}
+
+.bar[aria-pressed='true'] .fill {
+  background: var(--primary);
+  opacity: 1;
+}
+
+.month {
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* El mes elegido no depende solo del color: su nombre va dentro de una píldora y en negrita. */
+.bar[aria-pressed='true'] .month {
+  background: var(--primary);
+  color: var(--primary-contrast);
+  font-weight: 800;
+}
+
+.year {
+  min-height: 1.4em;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.heading {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.total {
+  font-size: 1.4rem;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.overdue {
+  align-self: flex-start;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--expense-soft);
+  color: var(--expense);
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Con miles de compras, las líneas que no se ven no se dibujan. */
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  column-gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+
+.line:last-child {
+  padding-bottom: 0;
+}
+
+.text {
+  flex: 1 1 8rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.what {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.late {
+  color: var(--expense);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.amount,
+.subtotal {
+  margin-left: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card + .card {
+  margin-top: 8px;
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  column-gap: 12px;
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.subtotal {
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+/* Lo que no se pudo calcular: el mismo tono neutro de los avisos de pago de Inicio. */
+.unchecked {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--neutral-soft);
+  color: var(--text);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}

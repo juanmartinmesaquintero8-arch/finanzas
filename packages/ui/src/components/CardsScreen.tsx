@@ -1,11 +1,13 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { CardMonthsView } from '../lib/card-months';
 import type { CardsApi } from '../lib/cards';
 import type { CutChangeApi } from '../lib/cut-change';
 import { formatDueDate, formatMoneyCompact, formatMonthLong } from '../lib/format';
 import type { Account, CardView, NextInstallmentView, PurchaseView } from '../lib/types';
+import { useBackToClose } from '../lib/use-back-to-close';
 import { ConfirmPanel, FeeAwareConfirmPanel } from './CardPanels';
 import { CardStatement } from './CardStatement';
 import { PaymentReminder } from './PaymentReminder';
@@ -18,6 +20,7 @@ const CardForm = dynamic(() => import('./CardForm').then((m) => m.CardForm), { l
 const CardEditor = dynamic(() => import('./CardEditor').then((m) => m.CardEditor), { loading });
 const PurchaseForm = dynamic(() => import('./PurchaseForm').then((m) => m.PurchaseForm), { loading });
 const CardPaymentForm = dynamic(() => import('./CardPaymentForm').then((m) => m.CardPaymentForm), { loading });
+const CardMonths = dynamic(() => import('./CardMonths').then((m) => m.CardMonths), { loading });
 const StatementAdjustForm = dynamic(() => import('./StatementAdjustForm').then((m) => m.StatementAdjustForm), { loading });
 
 interface Props {
@@ -28,6 +31,8 @@ interface Props {
   api: CardsApi & Partial<CutChangeApi>;
   /** Descarga el recordatorio de pago de una tarjeta; sin esto, el botón no aparece. */
   onRemindPayment?: (card: CardView) => void;
+  /** Calcula cuánto se pagará cada mes; solo se llama al abrir «Próximos meses». Sin esto, el botón no aparece. */
+  loadMonths?: () => Promise<CardMonthsView>;
   /** Abre directo en «Pagar tarjeta» de esta tarjeta, si hoy tiene algo que pagar. Solo cuenta al abrir la pantalla. */
   initialPayCardId?: string;
 }
@@ -39,10 +44,14 @@ type Mode =
   | { kind: 'addPurchase'; cardId: string }
   | { kind: 'editPurchase'; purchase: PurchaseView }
   | { kind: 'payCard'; card: CardView }
+  | { kind: 'months'; cardId: string }
   | { kind: 'adjustPurchase'; card: CardView; purchase: PurchaseView };
 
+/** El botón «Próximos meses» de una tarjeta, para devolverle el foco al volver. */
+const monthsButtonId = (cardId: string): string => `proximos-meses-${cardId}`;
+
 /** Pantalla de tarjetas: una por tarjeta, y cada acción se confirma ahí mismo. Sólo presentación. */
-export function CardsScreen({ cards, accounts, today, api, onRemindPayment, initialPayCardId }: Props) {
+export function CardsScreen({ cards, accounts, today, api, onRemindPayment, loadMonths, initialPayCardId }: Props) {
   const [mode, setModeState] = useState<Mode>(() => {
     const card = cards.find((c) => c.id === initialPayCardId && c.payable);
     return card ? { kind: 'payCard', card } : { kind: 'list' };
@@ -64,6 +73,22 @@ export function CardsScreen({ cards, accounts, today, api, onRemindPayment, init
     if (mode.kind !== 'list') formTop.current?.scrollIntoView?.({ block: 'start' });
   }, [mode.kind]);
 
+  // «Próximos meses» solo se mira: al volver, la lista queda donde estaba.
+  const leftAt = useRef<{ scrollY: number; cardId: string } | null>(null);
+  const { enter, leave } = useBackToClose(mode.kind === 'months', toList);
+  const openMonths = (cardId: string) => {
+    leftAt.current = { scrollY: window.scrollY, cardId };
+    enter();
+    setMode({ kind: 'months', cardId });
+  };
+  useLayoutEffect(() => {
+    if (mode.kind !== 'list' || !leftAt.current) return;
+    const { scrollY, cardId } = leftAt.current;
+    leftAt.current = null;
+    window.scrollTo(0, scrollY);
+    document.getElementById(monthsButtonId(cardId))?.focus({ preventScroll: true });
+  }, [mode.kind]);
+
   if (mode.kind !== 'list') {
     return (
       <div ref={formTop} className={styles.formTop}>
@@ -71,6 +96,7 @@ export function CardsScreen({ cards, accounts, today, api, onRemindPayment, init
         {mode.kind === 'editCard' && <CardEditor key={mode.card.id} card={mode.card} accounts={accounts} today={today} api={api} onDone={toList} onCancel={toList} />}
         {mode.kind === 'addPurchase' && <PurchaseForm cards={cards} today={today} api={api} initialCardId={mode.cardId} onDone={toListWith} onCancel={toList} />}
         {mode.kind === 'payCard' && <CardPaymentForm key={mode.card.id} card={mode.card} accounts={accounts} today={today} api={api} onDone={toListWith} onCancel={toList} />}
+        {mode.kind === 'months' && loadMonths && <CardMonths cards={cards} initialCardId={mode.cardId} today={today} load={loadMonths} onBack={leave} />}
         {mode.kind === 'adjustPurchase' && <StatementAdjustForm key={mode.purchase.id} card={mode.card} purchase={mode.purchase} today={today} api={api} onDone={toListWith} onCancel={toList} />}
         {mode.kind === 'editPurchase' && <PurchaseForm key={mode.purchase.id} cards={cards} today={today} api={api} purchase={mode.purchase} onDone={toListWith} onCancel={toList} />}
       </div>
@@ -102,6 +128,7 @@ export function CardsScreen({ cards, accounts, today, api, onRemindPayment, init
               api={api}
               onPay={() => setMode({ kind: 'payCard', card })}
               onRemindPayment={onRemindPayment && (() => onRemindPayment(card))}
+              onMonths={loadMonths && (() => openMonths(card.id))}
               onAddPurchase={() => setMode({ kind: 'addPurchase', cardId: card.id })}
               onEdit={() => setMode({ kind: 'editCard', card })}
               onEditPurchase={(purchase) => setMode({ kind: 'editPurchase', purchase })}
@@ -163,12 +190,13 @@ function NextInstallment({ next, count, today }: { next: NextInstallmentView; co
   );
 }
 
-function CreditCardItem({ card, today, api, onPay, onRemindPayment, onAddPurchase, onEdit, onEditPurchase, onAdjustPurchase }: {
+function CreditCardItem({ card, today, api, onPay, onRemindPayment, onMonths, onAddPurchase, onEdit, onEditPurchase, onAdjustPurchase }: {
   card: CardView;
   today: string;
   api: CardsApi;
   onPay: () => void;
   onRemindPayment?: () => void;
+  onMonths?: () => void;
   onAddPurchase: () => void;
   onEdit: () => void;
   onEditPurchase: (purchase: PurchaseView) => void;
@@ -200,6 +228,11 @@ function CreditCardItem({ card, today, api, onPay, onRemindPayment, onAddPurchas
       {card.payable && (
         <button type="button" className={ui.button} aria-label={`Pagar tarjeta ${card.name}`} onClick={onPay}>
           Pagar tarjeta
+        </button>
+      )}
+      {onMonths && (
+        <button type="button" id={monthsButtonId(card.id)} className={ui.buttonGhost} aria-label={`Próximos meses de ${card.name}`} onClick={onMonths}>
+          Próximos meses
         </button>
       )}
       <button type="button" className={ui.buttonGhost} aria-label={`Agregar compra en ${card.name}`} onClick={onAddPurchase}>

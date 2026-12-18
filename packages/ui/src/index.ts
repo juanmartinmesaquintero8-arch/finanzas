@@ -7,6 +7,7 @@ export * from './lib/cards';
 export * from './lib/cut-change';
 export * from './lib/upcoming';
 export * from './lib/payment-alerts';
+export * from './lib/card-months';
 export type { ActionResult } from './lib/action-result';
 
 // Estilos compartidos
