@@ -64,6 +64,17 @@
   padding: 0 18px;
 }
 
+/* En los celulares más angostos, el monto cabe al lado de «Pago mínimo» y la franja no crece. */
+@media (max-width: 359px) {
+  .row {
+    gap: 8px;
+  }
+
+  .pay {
+    padding: 0 14px;
+  }
+}
+
 .more {
   display: flex;
   align-items: center;
