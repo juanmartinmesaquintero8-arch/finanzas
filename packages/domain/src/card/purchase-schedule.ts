@@ -3,7 +3,7 @@ import { addDaysUTC, startOfDayUTC } from '../shared/date';
 import { assertDomain } from '../shared/domain-validation.error';
 import { cutBefore, isBilled, nextPaymentDate } from './billing-cycle';
 import { lowerCapitals, shortenCapitals } from './capital-recalc';
-import { CardPayment, ExtraMode } from './card-payment';
+import { Allocation, CardPayment, ExtraMode } from './card-payment';
 import { CardPurchase } from './card-purchase';
 import type { CutInput } from './cut-schedule';
 import { interestOn } from './installments';
@@ -80,6 +80,33 @@ function sortedBySeq(payments: readonly CardPayment[]): CardPayment[] {
   return [...payments].sort((a, b) => a.seq - b.seq);
 }
 
+type PurchaseAllocation = Exclude<Allocation, { kind: 'FEE' }>;
+
+/** Partes de cada reparto por compra, ya separadas. El reparto de un pago no cambia después de crearlo. */
+const allocationsByPurchase = new WeakMap<readonly Allocation[], ReadonlyMap<string, PurchaseAllocation[]>>();
+const NONE: readonly PurchaseAllocation[] = [];
+
+/**
+ * Las partes de un pago que son de una compra, en su orden. El reparto se separa una sola vez: un pago toca casi todas
+ * las compras de la tarjeta y recorrerlo entero por cada una costaría el cuadrado.
+ */
+function allocationsFor(payment: CardPayment, purchaseId: string): readonly PurchaseAllocation[] {
+  const { allocations } = payment;
+  let byPurchase = allocationsByPurchase.get(allocations);
+  if (!byPurchase) {
+    const parts = new Map<string, PurchaseAllocation[]>();
+    for (const a of allocations) {
+      if (a.kind === 'FEE') continue;
+      const list = parts.get(a.purchaseId);
+      if (list) list.push(a);
+      else parts.set(a.purchaseId, [a]);
+    }
+    byPurchase = parts;
+    allocationsByPurchase.set(allocations, parts);
+  }
+  return byPurchase.get(purchaseId) ?? NONE;
+}
+
 /**
  * Recalcula el capital de las cuotas que siguen a la última tocada, con `extra` de menos.
  * Antes, todo lo anterior a esas cuotas y todo lo vencido al día del pago debe estar pagado por completo. La única
@@ -145,7 +172,7 @@ export function computeSchedule(
   // Cuadrada con el extracto: las cuotas heredadas y los pagos hasta `afterSeq` ya están en el extracto.
   const inherited = adjustment ? 0 : purchase.paidInstallments;
   const counted = adjustment ? payments.filter((p) => p.seq > adjustment.afterSeq) : payments;
-  const own = sortedBySeq(counted).filter((p) => p.allocations.some((a) => a.kind !== 'FEE' && a.purchaseId === purchase.id));
+  const own = sortedBySeq(counted).filter((p) => allocationsFor(p, purchase.id).length > 0);
   assertDomain(!purchase.isClosed || own.length === 0, 'La compra está cerrada');
 
   const rows: Row[] = plan.map((inst) => {
@@ -201,8 +228,8 @@ export function computeSchedule(
     const until = nextPaymentDate(payment.paidOn, payDay).getTime();
     freezeThrough(paidOn);
     let extra = 0n;
-    for (const a of payment.allocations) {
-      if (a.kind === 'FEE' || a.kind === 'COMMISSION' || a.purchaseId !== purchase.id) continue;
+    for (const a of allocationsFor(payment, purchase.id)) {
+      if (a.kind === 'COMMISSION') continue;
       if (a.kind === 'EXTRA') {
         extra += a.capital.amount;
         continue;
