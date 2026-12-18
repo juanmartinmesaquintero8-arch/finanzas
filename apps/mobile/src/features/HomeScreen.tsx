@@ -1,10 +1,11 @@
 'use client';
 
-import { AccountCards, AvailableBalanceCard, CardDebtStat, ExpectedIncomeNote, SpendingHomeCard, UpcomingCommitments, horizonEnd, isHorizon, ui } from '@finanzas/ui';
+import { AccountCards, AvailableBalanceCard, CardDebtStat, ExpectedIncomeNote, PaymentAlerts, SpendingHomeCard, UpcomingCommitments, horizonEnd, isHorizon, ui } from '@finanzas/ui';
 import { useSearchParams } from 'next/navigation';
 import { InstallPrompt } from '@/pwa/install';
 import { useServices } from '@/state/services-provider';
 import { useLive } from '@/state/use-live';
+import { useToday } from '@/state/use-today';
 import { BackupReminder } from './BackupReminder';
 import { routes } from './routes';
 import { WelcomeCard } from './WelcomeCard';
@@ -12,10 +13,12 @@ import { WelcomeCard } from './WelcomeCard';
 export function HomeScreen() {
   const h = useSearchParams().get('h');
   const horizon = isHorizon(h) ? h : 'month';
+  const today = useToday();
   const { data, error } = useLive(
     async (s) => {
-      const [projection, hasSample, reminderDue, lastBackupAt, spending, cardDebt] = await Promise.all([
+      const [projection, paymentAlerts, hasSample, reminderDue, lastBackupAt, spending, cardDebt] = await Promise.all([
         s.summary.projection(horizonEnd(horizon, s.today())),
+        s.summary.paymentAlerts(),
         s.data.hasSample(),
         s.backup.reminderDue(),
         s.backup.lastBackupAt(),
@@ -23,16 +26,16 @@ export function HomeScreen() {
         s.spending.month(undefined).catch(() => null),
         s.cards.debtSummary(),
       ]);
-      return { projection, hasSample, reminderDue, lastBackupAt, spending, cardDebt };
+      return { projection, paymentAlerts, hasSample, reminderDue, lastBackupAt, spending, cardDebt };
     },
-    [horizon],
+    [horizon, today],
   );
   const services = useServices();
 
   if (error && !data) return <p role="alert" className={ui.alert}>{error}</p>;
   if (!data) return <p className={ui.empty}>Cargando…</p>;
 
-  const { projection, hasSample, reminderDue, lastBackupAt, spending, cardDebt } = data;
+  const { projection, paymentAlerts, hasSample, reminderDue, lastBackupAt, spending, cardDebt } = data;
   if (projection.accounts.length === 0) {
     return <WelcomeCard onLoadSample={() => services.data.loadSample()} />;
   }
@@ -49,6 +52,7 @@ export function HomeScreen() {
           </button>
         </section>
       )}
+      <PaymentAlerts alerts={paymentAlerts} today={today} payHref={routes.payCard} />
       <AvailableBalanceCard projection={projection} horizon={horizon} horizonHref={routes.homeHorizon} />
       <ExpectedIncomeNote
         expectedIncome={projection.expectedIncome}
