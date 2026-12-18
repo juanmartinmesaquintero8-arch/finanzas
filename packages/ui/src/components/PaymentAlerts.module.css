@@ -70,6 +70,10 @@
     gap: 8px;
   }
 
+  .amount {
+    font-size: 0.8125rem;
+  }
+
   .pay {
     padding: 0 14px;
   }
