@@ -439,3 +439,14 @@
   padding-left: 12px;
   font-weight: 800;
 }
+
+/* Sin `gap`: la zona del texto existe siempre y, vacía, no debe ocupar espacio. */
+.reminder {
+  display: flex;
+  flex-direction: column;
+}
+
+.reminderText {
+  margin-top: 10px;
+  font-size: 0.9rem;
+}

@@ -8,6 +8,7 @@ import { formatDueDate, formatMoneyCompact, formatMonthLong } from '../lib/forma
 import type { Account, CardView, NextInstallmentView, PurchaseView } from '../lib/types';
 import { ConfirmPanel, FeeAwareConfirmPanel } from './CardPanels';
 import { CardStatement } from './CardStatement';
+import { PaymentReminder } from './PaymentReminder';
 import styles from './CreditCards.module.css';
 import ui from './ui.module.css';
 
@@ -25,6 +26,10 @@ interface Props {
   today: string;
   /** Con `cutChangePreview`, cambiar el corte de una tarjeta con pagos se confirma antes de guardar. */
   api: CardsApi & Partial<CutChangeApi>;
+  /** Descarga el recordatorio de pago de una tarjeta; sin esto, el botón no aparece. */
+  onRemindPayment?: (card: CardView) => void;
+  /** Abre directo en «Pagar tarjeta» de esta tarjeta, si hoy tiene algo que pagar. Solo cuenta al abrir la pantalla. */
+  initialPayCardId?: string;
 }
 
 type Mode =
@@ -37,8 +42,11 @@ type Mode =
   | { kind: 'adjustPurchase'; card: CardView; purchase: PurchaseView };
 
 /** Pantalla de tarjetas: una por tarjeta, y cada acción se confirma ahí mismo. Sólo presentación. */
-export function CardsScreen({ cards, accounts, today, api }: Props) {
-  const [mode, setModeState] = useState<Mode>({ kind: 'list' });
+export function CardsScreen({ cards, accounts, today, api, onRemindPayment, initialPayCardId }: Props) {
+  const [mode, setModeState] = useState<Mode>(() => {
+    const card = cards.find((c) => c.id === initialPayCardId && c.payable);
+    return card ? { kind: 'payCard', card } : { kind: 'list' };
+  });
   const [notice, setNotice] = useState<string | null>(null);
   const formTop = useRef<HTMLDivElement>(null);
   const setMode = (next: Mode) => {
@@ -93,6 +101,7 @@ export function CardsScreen({ cards, accounts, today, api }: Props) {
               today={today}
               api={api}
               onPay={() => setMode({ kind: 'payCard', card })}
+              onRemindPayment={onRemindPayment && (() => onRemindPayment(card))}
               onAddPurchase={() => setMode({ kind: 'addPurchase', cardId: card.id })}
               onEdit={() => setMode({ kind: 'editCard', card })}
               onEditPurchase={(purchase) => setMode({ kind: 'editPurchase', purchase })}
@@ -154,11 +163,12 @@ function NextInstallment({ next, count, today }: { next: NextInstallmentView; co
   );
 }
 
-function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEditPurchase, onAdjustPurchase }: {
+function CreditCardItem({ card, today, api, onPay, onRemindPayment, onAddPurchase, onEdit, onEditPurchase, onAdjustPurchase }: {
   card: CardView;
   today: string;
   api: CardsApi;
   onPay: () => void;
+  onRemindPayment?: () => void;
   onAddPurchase: () => void;
   onEdit: () => void;
   onEditPurchase: (purchase: PurchaseView) => void;
@@ -195,6 +205,7 @@ function CreditCardItem({ card, today, api, onPay, onAddPurchase, onEdit, onEdit
       <button type="button" className={ui.buttonGhost} aria-label={`Agregar compra en ${card.name}`} onClick={onAddPurchase}>
         Agregar compra
       </button>
+      {onRemindPayment && <PaymentReminder cardName={card.name} onRemind={onRemindPayment} />}
 
       {card.purchases.length > 0 && (
         <ul className={styles.rows}>
