@@ -1,3 +1,5 @@
+import { downloadFile, type DownloadEnv } from './download-file';
+
 export type DeliveryResult = 'shared' | 'downloaded' | 'cancelled';
 
 interface ShareNavigator {
@@ -5,22 +7,11 @@ interface ShareNavigator {
   canShare?: (data: ShareData) => boolean;
 }
 
-interface DeliveryEnv {
+interface DeliveryEnv extends DownloadEnv {
   nav?: ShareNavigator;
-  doc?: Pick<Document, 'createElement'> & { body: Pick<HTMLElement, 'append'> };
-  url?: Pick<typeof URL, 'createObjectURL' | 'revokeObjectURL'>;
 }
 
-function download(backup: { text: string; fileName: string }, doc: NonNullable<DeliveryEnv['doc']>, url: NonNullable<DeliveryEnv['url']>) {
-  const href = url.createObjectURL(new Blob([backup.text], { type: 'application/json' }));
-  const link = doc.createElement('a');
-  link.href = href;
-  link.download = backup.fileName;
-  doc.body.append(link);
-  link.click();
-  link.remove();
-  url.revokeObjectURL(href);
-}
+const JSON_TYPE = 'application/json';
 
 /**
  * Entrega el archivo de la copia: primero con la hoja de compartir del teléfono (WhatsApp, Drive, correo);
@@ -35,7 +26,7 @@ export async function deliverBackup(
   },
 ): Promise<DeliveryResult> {
   const { nav, doc, url } = env;
-  const file = new File([backup.text], backup.fileName, { type: 'application/json' });
+  const file = new File([backup.text], backup.fileName, { type: JSON_TYPE });
   const data: ShareData = { files: [file], title: 'Copia de seguridad de Mis Finanzas', text: 'Mi copia de seguridad de Mis Finanzas' };
 
   if (nav?.share && nav.canShare?.(data)) {
@@ -47,7 +38,6 @@ export async function deliverBackup(
       // Cualquier otro fallo: se intenta la descarga normal.
     }
   }
-  if (!doc || !url) throw new Error('No se pudo guardar el archivo en este navegador.');
-  download(backup, doc, url);
+  downloadFile(backup, JSON_TYPE, { doc, url });
   return 'downloaded';
 }
