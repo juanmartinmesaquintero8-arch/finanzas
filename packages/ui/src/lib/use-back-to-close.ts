@@ -14,9 +14,18 @@ export function useBackToClose(open: boolean, onClose: () => void): { enter: () 
     window.addEventListener('popstate', onBack);
     return () => window.removeEventListener('popstate', onBack);
   }, [open]);
+  // Volver atrás no es inmediato: sin esto, un segundo toque retrocedería otro paso y saldría de la pantalla.
+  const leaving = useRef(false);
   return {
-    // Se conserva el estado que guarda el enrutador: sin él, volver atrás recargaría la página.
-    enter: () => window.history.pushState(window.history.state, ''),
-    leave: () => window.history.back(),
+    enter: () => {
+      leaving.current = false;
+      // Se conserva el estado que guarda el enrutador: sin él, volver atrás recargaría la página.
+      window.history.pushState(window.history.state, '');
+    },
+    leave: () => {
+      if (leaving.current) return;
+      leaving.current = true;
+      window.history.back();
+    },
   };
 }
