@@ -70,6 +70,8 @@ las tarjetas y sus fechas, y aquí los datos no salen del celular. El calendario
   archivo nuevo no los quita. La app no puede tocar el calendario.
 - El calendario avisa todos los meses, aunque ese mes no haya nada que pagar o ya se haya pagado.
 - Cada aplicación de calendario decide cómo importa los avisos y las repeticiones: conviene revisar el evento al guardarlo.
+- Si el dato dañado de una tarjeta también impide calcular el saldo, Inicio muestra los avisos de pago y, en lugar del
+  saldo, «No pudimos leer tus datos». La pantalla de Tarjetas muestra ese mismo mensaje.
 - El aviso sigue en Inicio si el pago se hizo por fuera y no se registró en la app: la app no puede saberlo.
 - Entre el pago y el corte, el mínimo aún no trae las compras del periodo. Si el corte es menos de 5 días antes del pago,
   el aviso aparece (o sube de monto) al pasar el corte, igual que en la pantalla de la tarjeta.
