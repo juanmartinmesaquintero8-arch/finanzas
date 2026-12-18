@@ -76,6 +76,7 @@ import {
   type SettleInput,
 } from '@finanzas/ui';
 import { LegacyLockedError } from '@/data/idb-ledger-store';
+import { cardOnDay } from './card-on-day';
 import { latestFeeMonths } from './card-payment-id';
 import { CUT_CHANGE_WITH_PAYMENTS } from './cut-change-switch';
 import { paymentLines } from './card-payment-lines';
@@ -465,10 +466,8 @@ export class CardService {
   }
 
   private toCardView(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], today: Date, horizon: Date, lastPaidFeeMonth: string | null): CardView {
-    const own = purchases.filter((p) => p.cardId === card.id);
-    const ownPayments = payments.filter((p) => p.cardId === card.id).sort((a, b) => a.seq - b.seq);
+    const { purchases: own, payments: ownPayments, snapshot, statement } = cardOnDay(card, purchases, payments, today);
     const last = ownPayments[ownPayments.length - 1];
-    const snapshot = cardSnapshot(card, own, ownPayments, today);
     const balances = new Map(snapshot.balances.map((b) => [b.purchase.id, b]));
     const interest = billedInterest(snapshot.due);
     const withPayments = purchasesWithPayments(ownPayments);
@@ -476,7 +475,6 @@ export class CardService {
     const lockOf = (p: CardPurchase) => adjustmentLock(p, ownPayments, todayText, 'volver a cuadrarla o quitar el ajuste');
     const views = own.map((p) => toPurchaseView(p, balances.get(p.id), interest.get(p.id) ?? NO_INTEREST, isLocked(p, withPayments), lockOf(p))).sort(byPendingFirst);
     const overdue = snapshot.due.filter((i) => i.overdue);
-    const statement = cardStatement(card, own, ownPayments, today, CURRENCY, snapshot);
     const payable = statement.totalPayment.isPositive(); // El pago total del extracto es `maxPayment`.
     return {
       id: card.id,

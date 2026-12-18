@@ -2,6 +2,8 @@ import {
   BalanceCalculator,
   ProjectionEngine,
   cardCommitmentsWithPayments,
+  comparePaymentAlerts,
+  paymentAlert,
   startOfDayUTC,
   type Account,
   type BalanceSnapshot,
@@ -11,7 +13,8 @@ import {
   type ScheduledExpense,
   type ScheduledIncome,
 } from '@finanzas/domain';
-import { todayISO, type ProjectionWithIncome } from '@finanzas/ui';
+import { todayISO, type CardPaymentAlert, type ProjectionWithIncome } from '@finanzas/ui';
+import { cardOnDay } from './card-on-day';
 import { commitmentView } from './commitment-view';
 import { CURRENCY, isoDay, parseDay, type ServiceContext } from './support';
 
@@ -36,6 +39,8 @@ export class SummaryService {
   private version = -1;
   private base?: Promise<Base>;
   private projections = new Map<string, Promise<ProjectionWithIncome>>();
+  /** Avisos de pago por día. */
+  private alerts = new Map<string, Promise<CardPaymentAlert[]>>();
 
   constructor(private readonly ctx: ServiceContext) {}
 
@@ -53,11 +58,43 @@ export class SummaryService {
     return cached;
   }
 
+  /** Tarjetas con un pago vencido o que vence pronto, en orden de urgencia. Usa lo ya leído para la proyección. */
+  paymentAlerts(): Promise<CardPaymentAlert[]> {
+    this.syncVersion();
+    const day = todayISO(this.ctx.now());
+    let cached = this.alerts.get(day);
+    if (!cached) {
+      cached = this.computeAlerts(parseDay(day));
+      this.alerts.set(day, cached);
+    }
+    return cached;
+  }
+
+  private async computeAlerts(today: Date): Promise<CardPaymentAlert[]> {
+    const { cards, purchases, cardPayments } = await this.loadBase();
+    return cards
+      .flatMap((card) => {
+        const { snapshot, statement } = cardOnDay(card, purchases, cardPayments, today);
+        const alert = paymentAlert(snapshot.due, today);
+        return alert ? [{ card, alert, minimum: statement.minimumPayment }] : [];
+      })
+      .sort((a, b) => comparePaymentAlerts(a.alert, b.alert) || a.card.name.localeCompare(b.card.name, 'es'))
+      .map(({ card, alert, minimum }) => ({
+        cardId: card.id,
+        cardName: card.name,
+        dueDate: isoDay(alert.dueDate),
+        daysLeft: alert.daysLeft,
+        overdue: alert.overdue,
+        minimumPayment: minimum.amount.toString(),
+      }));
+  }
+
   private syncVersion(): void {
     if (this.version === this.ctx.bus.version) return;
     this.version = this.ctx.bus.version;
     this.base = undefined;
     this.projections = new Map();
+    this.alerts = new Map();
   }
 
   private loadBase(): Promise<Base> {

@@ -10,6 +10,7 @@ import { BackupService } from './backup-service';
 import { CardService } from './card-service';
 import { ChangeBus } from './change-bus';
 import { DataService } from './data-service';
+import { buildPaymentReminder, type ReminderCard, type TextFile } from './payment-reminder';
 import { ScheduledIncomeService } from './scheduled-income-service';
 import { ScheduledService } from './scheduled-service';
 import { SpendingService } from './spending-service';
@@ -40,6 +41,8 @@ export interface AppServices {
   bus: ChangeBus;
   /** Día de hoy (YYYY-MM-DD, hora de Colombia) según el reloj de la app. */
   today: () => string;
+  /** Archivo de calendario con el recordatorio mensual del pago de una tarjeta. No lee ni guarda nada. */
+  paymentReminder: (card: ReminderCard) => TextFile;
 }
 
 /** Raíz de composición: conecta los adaptadores IndexedDB con los casos de uso. */
@@ -70,5 +73,6 @@ export function createServices({ db, now = () => new Date(), newId = () => crypt
     data: new DataService(ctx),
     bus,
     today: () => todayISO(now()),
+    paymentReminder: (card) => buildPaymentReminder(card, now()),
   };
 }

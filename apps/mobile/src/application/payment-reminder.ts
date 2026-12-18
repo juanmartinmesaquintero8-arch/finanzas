@@ -8,6 +8,8 @@ export interface TextFile {
   fileName: string;
 }
 
+export type ReminderCard = Pick<CardView, 'id' | 'name' | 'dueDay'>;
+
 /** Cuándo suena: 5 días antes, 1 día antes y a la hora del evento. */
 const ALARMS = ['-P5D', '-P1D', 'PT0S'];
 const DESCRIPTION = 'Abre Mis Finanzas para ver cuánto pagar.';
@@ -73,7 +75,7 @@ function fileNameFor(cardName: string): string {
  * Función pura: todo depende de la tarjeta y de `now`. Las horas van sin zona, así suena a las 9:00 donde esté el celular.
  * No lleva montos: cambian cada mes y el texto puede verse con la pantalla bloqueada.
  */
-export function buildPaymentReminder(card: Pick<CardView, 'id' | 'name' | 'dueDay'>, now: Date): TextFile {
+export function buildPaymentReminder(card: ReminderCard, now: Date): TextFile {
   const first = isoDay(nextPaymentDate(parseDay(todayISO(now)), card.dueDay)).replace(/-/g, '');
   const title = escapeText(`Último día para pagar ${card.name}`);
   const lines = [
