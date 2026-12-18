@@ -26,8 +26,9 @@ const encoder = new TextEncoder();
 function escapeText(value: string): string {
   return value
     .replace(/\r\n?/g, '\n')
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
+    // Separadores que algunos lectores toman por fin de línea: un espacio. Los demás controles se quitan.
+    .replace(/[\t\u000b\u000c\u0085\u2028\u2029]/g, ' ')
+    .replace(/[^\P{Cc}\n]/gu, '')
     .replace(/[\\;,]/g, '\\$&')
     .replace(/\n/g, '\\n');
 }
@@ -50,9 +51,11 @@ function fold(line: string): string {
 
 /**
  * Cada mes el día de pago; si el mes es más corto, su último día, como las fechas de pago de la app.
- * Con `BYMONTHDAY=31` a secas, el calendario se saltaría los meses de 30: se toma el último que exista desde el 28.
+ * Con `BYMONTHDAY=30` a secas, el calendario se saltaría febrero: se toma el último que exista desde el 28.
  */
 function monthlyRule(dueDay: number): string {
+  // «El último día del mes» tiene su propia forma, que entienden más calendarios que BYSETPOS.
+  if (dueDay === 31) return 'FREQ=MONTHLY;BYMONTHDAY=-1';
   if (dueDay <= SHORTEST_MONTH) return `FREQ=MONTHLY;BYMONTHDAY=${dueDay}`;
   const days = Array.from({ length: dueDay - SHORTEST_MONTH + 1 }, (_, i) => SHORTEST_MONTH + i);
   return `FREQ=MONTHLY;BYMONTHDAY=${days.join(',')};BYSETPOS=-1`;
@@ -77,6 +80,7 @@ function fileNameFor(cardName: string): string {
  */
 export function buildPaymentReminder(card: ReminderCard, now: Date): TextFile {
   const first = isoDay(nextPaymentDate(parseDay(todayISO(now)), card.dueDay)).replace(/-/g, '');
+  const stamp = now.toISOString().replace(/[-:]|\.\d{3}/g, '');
   const title = escapeText(`Último día para pagar ${card.name}`);
   const lines = [
     'BEGIN:VCALENDAR',
@@ -86,7 +90,9 @@ export function buildPaymentReminder(card: ReminderCard, now: Date): TextFile {
     'BEGIN:VEVENT',
     // Siempre el mismo para la tarjeta: un calendario que lo respete reemplaza el evento en vez de repetirlo.
     `UID:${escapeText(`pago-${card.id}@mis-finanzas`)}`,
-    `DTSTAMP:${now.toISOString().replace(/[-:]|\.\d{3}/g, '')}`,
+    `DTSTAMP:${stamp}`,
+    // Sin SEQUENCE: exigiría guardar cuántas veces se descargó. A igual SEQUENCE, gana el DTSTAMP más nuevo.
+    `LAST-MODIFIED:${stamp}`,
     `DTSTART:${first}T090000`,
     `DTEND:${first}T093000`,
     `RRULE:${monthlyRule(card.dueDay)}`,

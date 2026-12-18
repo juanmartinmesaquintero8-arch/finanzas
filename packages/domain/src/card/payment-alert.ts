@@ -18,7 +18,8 @@ export interface PaymentAlert {
  * `PAYMENT_ALERT_DAYS` días. `due` es lo debido ese mismo día (`cardDue`), que ya viene en orden de fecha.
  */
 export function paymentAlert(due: readonly DueItem[], on: Date): PaymentAlert | null {
-  const oldest = due[0];
+  // Un mínimo de 0 nunca avisa: solo cuenta lo que de verdad falta por pagar.
+  const oldest = due.find((item) => item.amount.isPositive());
   if (!oldest) return null;
   const daysLeft = daysBetween(on, oldest.dueDate);
   if (daysLeft > PAYMENT_ALERT_DAYS) return null;

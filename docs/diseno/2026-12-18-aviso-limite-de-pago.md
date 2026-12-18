@@ -47,6 +47,10 @@ las tarjetas y sus fechas, y aquí los datos no salen del celular. El calendario
 - Si cambia el día de pago, hay que borrar el recordatorio viejo y agregarlo de nuevo. La app no puede tocar el calendario.
 - El calendario avisa todos los meses, aunque ese mes no haya nada que pagar o ya se haya pagado.
 - Cada aplicación de calendario decide cómo importa los avisos y las repeticiones: conviene revisar el evento al guardarlo.
+- Con pago el 29 o el 30, la regla usa `BYSETPOS` («el último de estos días»), que es estándar pero algunos calendarios
+  pueden ignorar: ahí el evento saldría repetido los días 28, 29 y 30. Con pago el 31 se usa «el último día del mes»
+  (`BYMONTHDAY=-1`), y del 1 al 28 el día a secas; esas dos formas se entienden mejor.
+- El aviso sigue en Inicio si el pago se hizo por fuera y no se registró en la app: la app no puede saberlo.
 - Entre el pago y el corte, el mínimo aún no trae las compras del periodo. Si el corte es menos de 5 días antes del pago,
   el aviso aparece (o sube de monto) al pasar el corte, igual que en la pantalla de la tarjeta.
 

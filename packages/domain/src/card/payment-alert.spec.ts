@@ -52,6 +52,13 @@ describe('paymentAlert', () => {
     expect(paymentAlert([], d('2026-12-18'))).toBeNull();
   });
 
+  it('con un mínimo de 0 nunca avisa, y lo que está en 0 no presta su fecha', () => {
+    const item = (day: string, amount: number, overdue: boolean) => ({ kind: 'FEE', dueDate: d(day), amount: cop(amount), overdue }) as const;
+    expect(paymentAlert([item('2026-12-18', 0, false)], d('2026-12-18'))).toBeNull();
+    expect(paymentAlert([item('2026-11-18', 0, true)], d('2026-12-18'))).toBeNull();
+    expect(paymentAlert([item('2026-11-18', 0, true), item('2026-12-18', 5_000, false)], d('2026-12-17'))).toEqual({ dueDate: d('2026-12-18'), daysLeft: 1, overdue: false });
+  });
+
   it('cuenta días calendario, no horas', () => {
     const late = new Date('2026-12-17T23:59:59Z');
     expect(paymentAlert(cardDue(card, [purchase], [], d('2026-12-17')), late)?.daysLeft).toBe(1);

@@ -22,7 +22,7 @@ function occurrences(rrule: string, start: string, months: number): string[] {
   const [y, m] = [Number(start.slice(0, 4)), Number(start.slice(4, 6)) - 1];
   return Array.from({ length: months }, (_, k) => {
     const last = new Date(Date.UTC(y, m + k + 1, 0)).getUTCDate();
-    const valid = days.filter((d) => d <= last);
+    const valid = days.map((d) => (d < 0 ? last + 1 + d : d)).filter((d) => d <= last);
     const chosen = rule.BYSETPOS === '-1' ? valid.slice(-1) : valid;
     return chosen.map((d) => new Date(Date.UTC(y, m + k, d)).toISOString().slice(0, 10));
   }).flat();
@@ -37,6 +37,7 @@ describe('buildPaymentReminder', () => {
     expect(valuesOf(text, 'BEGIN')).toEqual(['VCALENDAR', 'VEVENT', 'VALARM', 'VALARM', 'VALARM']);
     expect(valuesOf(text, 'END')).toEqual(['VALARM', 'VALARM', 'VALARM', 'VEVENT', 'VCALENDAR']);
     expect(value(text, 'DTSTAMP')).toBe('20261210T150405Z');
+    expect(value(text, 'LAST-MODIFIED')).toBe('20261210T150405Z');
   });
 
   it('cada mes a las 9:00 hora del celular (sin Z ni zona), con tres avisos', () => {
@@ -70,7 +71,7 @@ describe('buildPaymentReminder', () => {
   it.each([
     [29, 'FREQ=MONTHLY;BYMONTHDAY=28,29;BYSETPOS=-1'],
     [30, 'FREQ=MONTHLY;BYMONTHDAY=28,29,30;BYSETPOS=-1'],
-    [31, 'FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1'],
+    [31, 'FREQ=MONTHLY;BYMONTHDAY=-1'],
   ])('el %s cae el último día en los meses más cortos', (dueDay, rule) => {
     expect(value(build({ dueDay }).text, 'RRULE')).toBe(rule);
   });
@@ -97,6 +98,14 @@ describe('buildPaymentReminder', () => {
 
   it('quita los caracteres de control, que el estándar no permite', () => {
     expect(value(build({ name: 'Vi\u0000sa\u0007 Azul\u007f' }).text, 'SUMMARY')).toBe('Último día para pagar Visa Azul');
+  });
+
+  it.each(['\u2028', '\u2029', '\u0085', '\t', '\u000b'])('un separador que algunos lectores toman por fin de línea (%j) queda como un espacio', (separator) => {
+    expect(value(build({ name: `Visa${separator}Azul` }).text, 'SUMMARY')).toBe('Último día para pagar Visa Azul');
+  });
+
+  it('quita también los controles C1', () => {
+    expect(value(build({ name: 'Visa\u0090 Azul\u009f' }).text, 'SUMMARY')).toBe('Último día para pagar Visa Azul');
   });
 
   it.each([
