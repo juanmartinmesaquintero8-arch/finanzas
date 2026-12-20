@@ -82,6 +82,16 @@ describe('purchaseSchedule: propiedades frente a buildInstallmentPlan', () => {
     return { purchase, cutDay };
   };
 
+  const figures = (s: ReturnType<typeof computeSchedule>[number]) => ({
+    number: s.number,
+    dueDate: s.dueDate,
+    capitalDue: s.capitalDue.amount,
+    interestDue: s.interestDue.amount,
+    capitalPaid: s.capitalPaid.amount,
+    interestPaid: s.interestPaid.amount,
+    remaining: s.remaining.amount,
+  });
+
   it('sin pagos nuevos es idéntico al plan, cuota por cuota (con y sin corte)', () => {
     let cases = 0;
     for (const D of amounts) {
@@ -93,22 +103,15 @@ describe('purchaseSchedule: propiedades frente a buildInstallmentPlan', () => {
         // Con cualquier fecha de hoy, sin eventos nada cambia.
         const today = new Date(Date.UTC(2026, Number(next(60n)), 1));
         expect(purchaseSchedule(purchase, [], cutDay, today, purchase.firstDueDate.getUTCDate()).map((x) => x.interestDue.amount)).toEqual(plan.map((x) => x.interest.amount));
-        schedule.forEach((s, k) => {
-          expect(s.number).toBe(plan[k].number);
-          expect(s.dueDate).toEqual(plan[k].dueDate);
-          expect(s.capitalDue.amount).toBe(plan[k].capital.amount);
-          expect(s.interestDue.amount).toBe(plan[k].interest.amount);
-          expect(s.capitalPaid.amount).toBe(0n);
-          expect(s.interestPaid.amount).toBe(0n);
-          expect(s.remaining.amount).toBe(plan[k].total.amount);
-          expect(s.cutDate.getTime() < s.dueDate.getTime()).toBe(true);
-          if (k > 0) expect(s.cutDate.getTime() >= plan[k - 1].dueDate.getTime()).toBe(true);
-        });
+        // Una sola comprobación por compra: una por cifra de cada cuota son decenas de miles y demoran la suite.
+        expect(schedule.map((s, k) => ({ ...figures(s), cutBeforeDue: s.cutDate.getTime() < s.dueDate.getTime(), cutAfterPrevious: k === 0 || s.cutDate.getTime() >= plan[k - 1].dueDate.getTime() }))).toEqual(
+          plan.map((x) => ({ number: x.number, dueDate: x.dueDate, capitalDue: x.capital.amount, interestDue: x.interest.amount, capitalPaid: 0n, interestPaid: 0n, remaining: x.total.amount, cutBeforeDue: true, cutAfterPrevious: true })),
+        );
         cases++;
       }
     }
     expect(cases).toBeGreaterThan(200);
-  });
+  }, 60_000);
 
   it('pagar cada cuota completa en su fecha da lo mismo que el plan', () => {
     let cases = 0;
@@ -121,21 +124,15 @@ describe('purchaseSchedule: propiedades frente a buildInstallmentPlan', () => {
           .map((i, idx) => pay(idx + 1, i.dueDate, [inst(i.number, i.interest.amount, i.capital.amount)]));
         const schedule = computeSchedule(purchase, payments, cutDay);
         expect(schedule).toHaveLength(N);
-        let capitalPaid = 0n;
-        schedule.forEach((s, k) => {
-          expect(s.capitalDue.amount).toBe(plan[k].capital.amount);
-          expect(s.interestDue.amount).toBe(plan[k].interest.amount);
-          expect(s.capitalPaid.amount).toBe(plan[k].capital.amount);
-          expect(s.interestPaid.amount).toBe(plan[k].interest.amount);
-          expect(s.remaining.amount).toBe(0n);
-          capitalPaid += s.capitalPaid.amount;
-        });
-        expect(capitalPaid).toBe(D);
+        expect(schedule.map(({ capitalDue, interestDue, capitalPaid, interestPaid, remaining }) => [capitalDue.amount, interestDue.amount, capitalPaid.amount, interestPaid.amount, remaining.amount])).toEqual(
+          plan.map((x) => [x.capital.amount, x.interest.amount, x.capital.amount, x.interest.amount, 0n]),
+        );
+        expect(schedule.reduce((a, s) => a + s.capitalPaid.amount, 0n)).toBe(D);
         cases++;
       }
     }
     expect(cases).toBeGreaterThan(200);
-  });
+  }, 60_000);
 
   it('cuotas heredadas pagadas: mismas cifras del plan y sin evento', () => {
     for (const N of counts) {

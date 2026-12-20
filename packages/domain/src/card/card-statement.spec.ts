@@ -128,7 +128,7 @@ describe('cardStatement: propiedades (simulación con generador fijo)', () => {
       }
     }
     expect(waiting).toBeGreaterThan(20);
-  });
+  }, 60_000);
 
   it('el adelanto es el capital que pagos anteriores pusieron en las cuotas del periodo; 0 ≤ adelanto ≤ cuotas; total ≥ mínimo', () => {
     const rand = fixedRandom(24681357n);
@@ -173,5 +173,5 @@ describe('cardStatement: propiedades (simulación con generador fijo)', () => {
     }
     expect(checks).toBeGreaterThan(300);
     expect(withAdvance).toBeGreaterThan(20);
-  });
+  }, 60_000);
 });

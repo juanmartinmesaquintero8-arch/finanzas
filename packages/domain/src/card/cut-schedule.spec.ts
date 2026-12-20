@@ -125,24 +125,27 @@ describe('cutSchedule: día de pago a fin de mes (29, 30, 31)', () => {
             const until = new Date(t);
             const rule = cutSchedule(newCut, [{ until, cutDay: oldCut }], dueDay);
             const lastOld = cutBefore(new Date(t + DAY), oldCut).getTime();
+            // Lo que no se cumple se junta y se comprueba una vez por cambio: una comprobación por fecha son cientos de miles.
+            const broken: string[] = [];
             for (let back = 0; back < 70; back += 3) {
               const day = new Date(t - back * DAY);
               const usual = cutOnOrAfter(day, oldCut);
-              if (usual.getTime() <= t) expect(rule.cutOnOrAfter(day)).toEqual(usual);
+              if (usual.getTime() <= t && rule.cutOnOrAfter(day).getTime() !== usual.getTime()) broken.push(`${iso(day)}: ya no corta el ${iso(usual)}`);
             }
             for (let m = 0; m < 16; m++) {
               const due = new Date(Date.UTC(2025, 10 + m, Math.min(dueDay, 28)));
               const dueDate = new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), Math.min(dueDay, new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth() + 1, 0)).getUTCDate())));
               const to = rule.cutForDue(dueDate).getTime();
               const from = rule.previousCut(dueDate).getTime();
-              expect(from).toBeLessThan(to);
+              if (!(from < to)) broken.push(`${iso(dueDate)}: periodo vacío`);
               if (old.cutForDue(dueDate).getTime() <= until.getTime()) {
-                expect([from, to]).toEqual([old.previousCut(dueDate).getTime(), old.cutForDue(dueDate).getTime()]);
+                if (from !== old.previousCut(dueDate).getTime() || to !== old.cutForDue(dueDate).getTime()) broken.push(`${iso(dueDate)}: cambió lo ya cortado`);
               } else if (to > until.getTime()) {
-                expect(from).toBeGreaterThanOrEqual(lastOld);
+                if (!(from >= lastOld)) broken.push(`${iso(dueDate)}: empieza antes del último corte viejo`);
               }
               checked += 1;
             }
+            expect(broken, `pago ${dueDay}, corte ${oldCut} a ${newCut} después del ${iso(until)}`).toEqual([]);
           }
         }
       }

@@ -25,12 +25,15 @@ function check(card: CreditCard, purchases: readonly CardPurchase[], payments: r
   tally.days++;
 
   // Cada pago suma exacto sus líneas, ninguna en cero, y va en una fecha de pago de la tarjeta, en orden.
-  for (const p of result) {
-    expect(total(p.lines.map((l) => l.amount))).toBe(p.total.amount);
-    expect(total(p.lines.filter((l) => l.overdue).map((l) => l.amount))).toBe(p.overdue.amount);
-    expect(p.lines.every((l) => l.amount.isPositive())).toBe(true);
-    expect(nextPaymentDate(p.dueDate, card.dueDay)).toEqual(p.dueDate);
-  }
+  // Una sola comprobación por día: una por cifra de cada pago son cientos de miles.
+  expect(
+    result.map((p) => ({
+      total: total(p.lines.map((l) => l.amount)),
+      overdue: total(p.lines.filter((l) => l.overdue).map((l) => l.amount)),
+      positive: p.lines.every((l) => l.amount.isPositive()),
+      dueDate: nextPaymentDate(p.dueDate, card.dueDay),
+    })),
+  ).toEqual(result.map((p) => ({ total: p.total.amount, overdue: p.overdue.amount, positive: true, dueDate: p.dueDate })));
   expect(result.map((p) => p.dueDate.getTime())).toEqual([...new Set(result.map((p) => p.dueDate.getTime()))].sort((a, b) => a - b));
 
   // El capital de todos los meses es la deuda de la tarjeta.
@@ -69,7 +72,7 @@ function check(card: CreditCard, purchases: readonly CardPurchase[], payments: r
   const months = paymentsByMonth([{ cardId: card.id, payments: result }]);
   expect(total(months.map((m) => m.total))).toBe(total(result.map((p) => p.total)));
   const index = months.map((m) => Number(m.month.slice(0, 4)) * 12 + Number(m.month.slice(5, 7)));
-  index.forEach((m, i) => expect(m).toBe(index[0] + i));
+  expect(index).toEqual(index.map((_, i) => index[0] + i));
 
   for (const l of result.flatMap((p) => p.lines)) {
     if (l.kind === 'COMMISSION') tally.commission++;
@@ -112,11 +115,11 @@ describe('propiedades de los próximos pagos de una tarjeta', () => {
     if (payments.some((p) => p.extraMode)) tally.extra++;
     if (payments.length > 0 && cardDue(card, purchases, payments, from).length > 0) tally.partial++;
     for (const days of [0, 1, 9, 17, 30, 75]) check(card, purchases, payments, addDaysUTC(from, days));
-  });
+  }, 20_000);
 
   it.each(Array.from({ length: 200 }, (_, i) => i))('tarjeta sin pagos %i, con o sin día de corte', () => {
     const { card, purchases } = randomCardScenario(r);
     if (card.cutDay === undefined) tally.noCut++;
     for (const days of [30, 45, 70, 200]) check(card, purchases, [], addDaysUTC(new Date(Date.UTC(2026, 0, 1)), days));
-  });
+  }, 20_000);
 });
