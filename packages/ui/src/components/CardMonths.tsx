@@ -11,7 +11,8 @@ import ui from './ui.module.css';
 const ALL = '*';
 
 interface Props {
-  cards: { id: string; name: string }[];
+  /** `feeKind` explica un mes sin manejo en las tarjetas que lo cobran solo cuando se usan. */
+  cards: { id: string; name: string; feeKind?: string }[];
   /** Tarjeta desde la que se abrió. */
   initialCardId: string;
   today: string;
@@ -30,11 +31,14 @@ export function CardMonths({ cards, initialCardId, today, load, onBack }: Props)
   const latestLoad = useRef(load);
   latestLoad.current = load;
 
+  // Si hay dos cálculos en vuelo, solo cuenta el último que se pidió, termine cuando termine.
+  const request = useRef(0);
   const calculate = useCallback(() => {
+    const mine = ++request.current;
     setState({ kind: 'loading' });
     latestLoad.current().then(
-      (view) => setState({ kind: 'ready', view }),
-      () => setState({ kind: 'failed' }),
+      (view) => mine === request.current && setState({ kind: 'ready', view }),
+      () => mine === request.current && setState({ kind: 'failed' }),
     );
   }, []);
 
@@ -152,6 +156,7 @@ function MonthBars({ months, selected, today, onSelect }: { months: CardMonthVie
 
 function MonthDetail({ month, cards, grouped, today }: { month: CardMonthView; cards: Props['cards']; grouped: boolean; today: string }) {
   const name = monthName12(month.month, today);
+  const movesFee = (cardId: string) => cards.find((c) => c.id === cardId)?.feeKind === 'ON_MOVEMENT';
   const single = grouped ? undefined : month.payments[0];
   // El año, si hace falta, ya va con el mes.
   const heading = single ? `${name} · pagas hasta el ${paymentDay(single.dueDate, single.dueDate)}` : name;
@@ -171,7 +176,7 @@ function MonthDetail({ month, cards, grouped, today }: { month: CardMonthView; c
         {BigInt(month.overdue) > 0n && <p className={styles.overdue}>{`Incluye lo vencido: ${formatMoneyCompact(month.overdue)}`}</p>}
       </div>
       {single ? (
-        <PaymentLines payment={single} label="Qué incluye" today={today} />
+        <PaymentLines payment={single} label="Qué incluye" today={today} movementFee={movesFee(single.cardId)} />
       ) : (
         month.payments.map((p) => {
           const cardName = cards.find((c) => c.id === p.cardId)?.name ?? 'Tarjeta';
@@ -184,7 +189,7 @@ function MonthDetail({ month, cards, grouped, today }: { month: CardMonthView; c
                 </div>
                 <p className={styles.subtotal}>{formatMoneyCompact(p.total)}</p>
               </div>
-              <PaymentLines payment={p} label={`Qué incluye ${cardName}`} today={today} />
+              <PaymentLines payment={p} label={`Qué incluye ${cardName}`} today={today} movementFee={movesFee(p.cardId)} />
             </div>
           );
         })
@@ -196,7 +201,9 @@ function MonthDetail({ month, cards, grouped, today }: { month: CardMonthView; c
 /** Desde cuántas líneas se deja de dibujar lo que no está a la vista. */
 const LONG_LIST = 60;
 
-function PaymentLines({ payment, label, today }: { payment: CardMonthPaymentView; label: string; today: string }) {
+const MOVEMENT_FEE_NOTE = 'El manejo de esta tarjeta solo se cobra los meses en que la usas: aquí no se cuentan compras futuras.';
+
+function PaymentLines({ payment, label, today, movementFee }: { payment: CardMonthPaymentView; label: string; today: string; movementFee: boolean }) {
   return (
     <>
       <ul className={payment.lines.length > LONG_LIST ? `${styles.lines} ${styles.long}` : styles.lines} aria-label={label}>
@@ -214,8 +221,9 @@ function PaymentLines({ payment, label, today }: { payment: CardMonthPaymentView
         })}
       </ul>
       {BigInt(payment.notInMinimum) > 0n && (
-        <p className={styles.help}>{`El pago mínimo de la tarjeta todavía no trae ${formatMoneyCompact(payment.notInMinimum)} de este valor. Se suma cuando el extracto lo cobre.`}</p>
+        <p className={styles.help}>{`Este mes suma ${formatMoneyCompact(payment.notInMinimum)} más que el pago mínimo que muestra la tarjeta.`}</p>
       )}
+      {movementFee && !payment.lines.some((l) => l.kind === 'FEE') && <p className={styles.help}>{MOVEMENT_FEE_NOTE}</p>}
     </>
   );
 }

@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardMonthLineView, CardMonthPaymentView, CardMonthsView, CardMonthView } from '../lib/card-months';
@@ -142,8 +143,24 @@ describe('avisos', () => {
     expect(await screen.findByText('Incluye lo vencido: $42.000')).toBeInTheDocument();
     expect(region).toHaveTextContent('cuota 1 de 2, venció el 10 dic');
     expect(region).toHaveTextContent('Intereses vencidos');
-    expect(region).toHaveTextContent('El pago mínimo de la tarjeta todavía no trae $142.500 de este valor.');
+    expect(region).toHaveTextContent('Este mes suma $142.500 más que el pago mínimo que muestra la tarjeta.');
+    expect(region).not.toHaveTextContent('extracto');
     expect(bar('Enero, más o menos $184.500, incluye $42.000 vencidos')).toBeInTheDocument();
+  });
+
+  it('en una tarjeta con manejo solo en los meses de uso, un mes sin manejo explica por qué', async () => {
+    const movement = { ...card('c1', 'Visa Azul'), feeKind: 'ON_MOVEMENT' as const, feeAmount: '9900' };
+    const withFee = payment('c1', '2027-01-18', '194400', [capital('Silla', 1, 2, '184500', '2027-01-18'), { kind: 'FEE', amount: '9900', overdue: false, dueDate: '2027-01-18', description: null, installment: null, feeMonth: '2026-12' }]);
+    const months = [month('2027-01', '194400', 100, [withFee]), month('2027-02', '115000', 59.2, [azulFeb])];
+    show([movement, ROJA], vi.fn().mockResolvedValue(view({ all: months, byCard: new Map([['c1', months]]) })));
+    const note = 'El manejo de esta tarjeta solo se cobra los meses en que la usas: aquí no se cuentan compras futuras.';
+    const region = await open('Visa Azul');
+    await screen.findByText('Más o menos $194.400');
+    expect(region).not.toHaveTextContent(note);
+    await userEvent.click(bar('Febrero, más o menos $115.000'));
+    expect(region).toHaveTextContent(note);
+    await userEvent.click(screen.getByRole('radio', { name: 'Todas' }));
+    expect(within(screen.getByRole('group', { name: 'Visa Azul' })).getByText(note)).toBeInTheDocument();
   });
 
   it('un mes sin pagos lo dice', async () => {
@@ -171,6 +188,20 @@ describe('avisos', () => {
     expect(region).toHaveTextContent('Más o menos $63.000');
     await userEvent.click(screen.getByRole('radio', { name: 'Roja' }));
     expect(region).not.toHaveTextContent('No pudimos');
+  });
+
+  it('si se calcula dos veces, gana el cálculo más nuevo aunque el viejo termine después', async () => {
+    const pending: ((v: CardMonthsView) => void)[] = [];
+    const load = vi.fn(() => new Promise<CardMonthsView>((resolve) => pending.push(resolve)));
+    // En modo estricto React monta dos veces: dos cálculos en vuelo.
+    render(<StrictMode><CardsScreen cards={[AZUL]} accounts={accounts} today={TODAY} api={{} as CardsApi} loadMonths={load} /></StrictMode>);
+    await open('Visa Azul');
+    expect(load).toHaveBeenCalledTimes(2);
+    const old = view({ byCard: new Map([['c1', [month('2027-01', '99000', 100, [payment('c1', '2027-01-18', '99000', [capital('Silla', 1, 1, '99000', '2027-01-18')])])]]]) });
+    await act(async () => pending[1]!(view()));
+    await act(async () => pending[0]!(old));
+    expect(screen.getByText('Más o menos $184.500')).toBeInTheDocument();
+    expect(screen.queryByText('Más o menos $99.000')).toBeNull();
   });
 
   it('si el cálculo falla, lo dice y deja reintentar', async () => {
