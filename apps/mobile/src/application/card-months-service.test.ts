@@ -69,6 +69,15 @@ describe('CardMonthsService', () => {
     expect(january!.total).toBe((await services.cards.list()).find((c) => c.id === azul)!.statement!.minimumPayment);
   });
 
+  it('un mes con algo por pagar tiene barra visible, aunque sea muy chico frente al más alto', async () => {
+    const azul = await addCard('Azul', 18, 28);
+    await buy(azul, 'Moto', '9000000', 1, '2027-01-18');
+    await buy(azul, 'Chicle', '1000', 1, '2027-02-18');
+    const months = (await services.cardMonths.load()).byCard.get(azul)!;
+    expect(months.map((m) => [m.month, m.total])).toEqual([['2027-01', '9180000'], ['2027-02', '1020']]); // Con el 2 % de interés.
+    expect(months[1]!.barPct).toBe(2);
+  });
+
   it('usa el día de Colombia: a las 11 p. m. del 18 el pago de ese día todavía no está vencido', async () => {
     const azul = await addCard('Azul', 18, 28);
     await buy(azul, 'Silla', '200000', 2, '2027-01-18');

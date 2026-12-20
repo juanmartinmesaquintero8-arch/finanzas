@@ -25,6 +25,9 @@ function toPaymentView(cardId: string, p: UpcomingPayment): CardMonthPaymentView
   };
 }
 
+/** Alto mínimo de la barra de un mes con algo por pagar: unos 2 px de los 112 del dibujo. */
+const MIN_BAR_PCT = 2;
+
 /** Los meses con el alto de su barra respecto del más alto, en décimas de porcentaje: solo para dibujar. */
 function toMonthViews(months: readonly PaymentMonth[], viewOf: (payment: UpcomingPayment) => CardMonthPaymentView): CardMonthView[] {
   const max = months.reduce((top, m) => (m.total.amount > top ? m.total.amount : top), 1n);
@@ -32,7 +35,8 @@ function toMonthViews(months: readonly PaymentMonth[], viewOf: (payment: Upcomin
     month: m.month,
     total: m.total.amount.toString(),
     overdue: m.overdue.amount.toString(),
-    barPct: Number((m.total.amount * 1_000n) / max) / 10,
+    // Un mes con algo por pagar nunca se ve como uno en $0.
+    barPct: m.total.amount > 0n ? Math.max(Number((m.total.amount * 1_000n) / max) / 10, MIN_BAR_PCT) : 0,
     payments: m.cards.map((c) => viewOf(c.payment)),
   }));
 }
