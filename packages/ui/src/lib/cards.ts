@@ -202,3 +202,12 @@ export function monthAndYear(day: string): string {
 export function extraOutcome(preview: CardPaymentPreview): CardPaymentPreview['outcomes'][number] | null {
   return preview.outcomes.find((o) => o.SHORTEN.remainingInstallments > 0 && o.SHORTEN.endDate !== null) ?? null;
 }
+
+/** Por encima de este valor mensual (en pesos) la cuota de manejo parece ser el cupo de la tarjeta. */
+export const HIGH_FEE_THRESHOLD = 100_000n;
+
+/** Aviso no bloqueante: ¿el valor escrito parece demasiado alto para una cuota de manejo? */
+export function feeLooksTooHigh(feeAmountText: string): boolean {
+  const digits = parseAmountInput(feeAmountText);
+  return digits !== null && BigInt(digits) > HIGH_FEE_THRESHOLD;
+}

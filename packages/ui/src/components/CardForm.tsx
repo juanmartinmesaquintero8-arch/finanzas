@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import type { ActionResult } from '../lib/action-result';
-import { feeImpactText, validateCardForm, type CardsApi } from '../lib/cards';
+import { feeImpactText, feeLooksTooHigh, validateCardForm, type CardsApi } from '../lib/cards';
 import { formatGroupedDigits } from '../lib/format';
 import type { Account, CardFeeKind, CardInput, CardView, FeeImpact, RateBasis } from '../lib/types';
 import { useSubmit } from '../lib/use-submit';
@@ -56,6 +56,7 @@ export function CardForm({ accounts, checkRate, onSubmit, onDone, onCancel, card
   const { pending, error, submit } = useSubmit(onDone);
 
   const looksAnnual = hasInterest && rateText.trim() !== '' && !!checkRate(rateText, rateBasis).warning;
+  const feeTooHigh = feeKind !== 'NONE' && feeLooksTooHigh(feeAmountText);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -131,10 +132,16 @@ export function CardForm({ accounts, checkRate, onSubmit, onDone, onCancel, card
       {feeKind !== 'NONE' && (
         <div className={ui.field}>
           <label className={ui.label} htmlFor="cc-fee">
-            Monto
+            Valor mensual de la cuota de manejo
           </label>
-          <input id="cc-fee" className={ui.input} inputMode="numeric" autoComplete="off" placeholder="$ 0" value={feeAmountText} aria-invalid={errors.feeAmount ? 'true' : undefined} onChange={(e) => setFeeAmountText(formatGroupedDigits(e.target.value))} />
+          <input id="cc-fee" className={ui.input} inputMode="numeric" autoComplete="off" placeholder="$ 0" value={feeAmountText} aria-invalid={errors.feeAmount ? 'true' : undefined} aria-describedby="cc-fee-help" onChange={(e) => setFeeAmountText(formatGroupedDigits(e.target.value))} />
+          <p id="cc-fee-help" className={styles.help}>Es lo que el banco te cobra cada mes por tener la tarjeta. No es el cupo de la tarjeta.</p>
           {errors.feeAmount && <p className={ui.error}>{errors.feeAmount}</p>}
+          {feeTooHigh && (
+            <p role="status" className={styles.warning}>
+              Ese valor parece muy alto para una cuota de manejo. Revisa que no sea el cupo de la tarjeta.
+            </p>
+          )}
         </div>
       )}
       <ChipGroup label="Intereses" options={INTEREST_OPTIONS} value={hasInterest ? 'YES' : 'NO'} onChange={(v) => setHasInterest(v === 'YES')} />

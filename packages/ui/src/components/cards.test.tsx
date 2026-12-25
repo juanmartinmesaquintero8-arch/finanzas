@@ -228,13 +228,13 @@ describe('CardForm', () => {
 
   it('el monto y la tasa solo aparecen si aplican, con sus ayudas', async () => {
     setup();
-    expect(screen.queryByLabelText('Monto')).toBeNull();
+    expect(screen.queryByLabelText('Valor mensual de la cuota de manejo')).toBeNull();
     expect(screen.queryByLabelText('Tasa')).toBeNull();
     expect(screen.queryByRole('radiogroup', { name: 'Tipo de tasa' })).toBeNull();
     expect(screen.getByText('Algunos bancos cobran el manejo únicamente en los meses en que haces una compra. Elige esto si tu banco te lo cobra así.')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('radio', { name: 'Solo los meses que uso la tarjeta' }));
-    expect(screen.getByLabelText('Monto')).toBeInTheDocument();
+    expect(screen.getByLabelText('Valor mensual de la cuota de manejo')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('radio', { name: 'Con intereses' }));
     expect(screen.getByRole('radio', { name: 'Mensual (M.V.)' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('radio', { name: 'Anual (E.A.)' })).toBeInTheDocument();
@@ -257,6 +257,54 @@ describe('CardForm', () => {
     expect(a.createCard).toHaveBeenCalledWith({ name: 'Visa', dueDay: 15, cutDay: 5, paymentAccountId: 'bc', feeKind: 'NONE', rateBasis: 'MV', rateText: '5' });
   });
 
+  describe('cuota de manejo: aclaración y aviso de valor alto', () => {
+    const FEE = 'Valor mensual de la cuota de manejo';
+    const WARN = 'Ese valor parece muy alto para una cuota de manejo. Revisa que no sea el cupo de la tarjeta.';
+    const HELP = 'Es lo que el banco te cobra cada mes por tener la tarjeta. No es el cupo de la tarjeta.';
+
+    it('el campo explica qué es y la ayuda queda enlazada', async () => {
+      setup();
+      await userEvent.click(screen.getByRole('radio', { name: 'Todos los meses' }));
+      const input = screen.getByLabelText(FEE);
+      expect(input).toHaveAttribute('placeholder', '$ 0');
+      const help = screen.getByText(HELP);
+      expect(input.getAttribute('aria-describedby')).toContain(help.id);
+      expect(screen.queryByLabelText('Monto')).toBeNull();
+    });
+
+    it('avisa por encima de 100.000 y no en 100.000', async () => {
+      setup();
+      await userEvent.click(screen.getByRole('radio', { name: 'Todos los meses' }));
+      await userEvent.type(screen.getByLabelText(FEE), '100000');
+      expect(screen.queryByText(WARN)).toBeNull();
+      await userEvent.type(screen.getByLabelText(FEE), '0');
+      expect(screen.getByText(WARN)).toBeInTheDocument();
+    });
+
+    it('al editar una tarjeta con cuota alta el aviso ya aparece', () => {
+      setup({}, { card: card({ feeAmount: '1000000' }), onSubmit: vi.fn() });
+      expect(screen.getByText(WARN)).toBeInTheDocument();
+    });
+
+    it('con una cuota normal no hay aviso', () => {
+      setup({}, { card: card({ feeAmount: '18000' }), onSubmit: vi.fn() });
+      expect(screen.queryByText(WARN)).toBeNull();
+    });
+
+    it('el aviso no bloquea el guardado', async () => {
+      const a = setup();
+      await userEvent.type(screen.getByLabelText('Nombre'), 'Visa');
+      await userEvent.type(screen.getByLabelText('Día en que pagas'), '15');
+      await userEvent.type(screen.getByLabelText('Día de corte'), '5');
+      await userEvent.click(screen.getByRole('radio', { name: 'Bancolombia' }));
+      await userEvent.click(screen.getByRole('radio', { name: 'Todos los meses' }));
+      await userEvent.type(screen.getByLabelText(FEE), '1000000');
+      expect(screen.getByText(WARN)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Guardar tarjeta' }));
+      expect(a.createCard).toHaveBeenCalledWith(expect.objectContaining({ feeKind: 'FIXED_MONTHLY', feeAmount: '1000000' }));
+    });
+  });
+
   it('muestra los errores y no envía', async () => {
     const a = setup();
     await userEvent.click(screen.getByRole('button', { name: 'Guardar tarjeta' }));
@@ -268,7 +316,7 @@ describe('CardForm', () => {
   it('al editar viene precargada', () => {
     setup({}, { card: card({ rateBasis: 'EA', rateText: '26,82' }), onSubmit: vi.fn() });
     expect(screen.getByLabelText('Nombre')).toHaveValue('Visa Bancolombia');
-    expect(screen.getByLabelText('Monto')).toHaveValue('18.000');
+    expect(screen.getByLabelText('Valor mensual de la cuota de manejo')).toHaveValue('18.000');
     expect(screen.getByLabelText('Tasa')).toHaveValue('26,82');
     expect(screen.getByRole('radio', { name: 'Anual (E.A.)' })).toHaveAttribute('aria-checked', 'true');
   });
