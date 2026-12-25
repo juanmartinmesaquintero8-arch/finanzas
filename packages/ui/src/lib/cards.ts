@@ -320,3 +320,12 @@ export function purchaseSplit(p: CardPaymentPreview['purchases'][number], today:
   const text = sentences.length === 1 && parts.length > 0 ? sentences[0] : `${sentences.join('. ')}.`;
   return { label: `${p.description}:`, text };
 }
+
+/** Por encima de este valor (en pesos, por cada mes que se cobra) la cuota de manejo parece ser el cupo de la tarjeta. */
+export const HIGH_FEE_THRESHOLD = 100_000n;
+
+/** Aviso no bloqueante: ¿el valor escrito parece demasiado alto para una cuota de manejo? */
+export function feeLooksTooHigh(feeAmountText: string): boolean {
+  const digits = parseAmountInput(feeAmountText);
+  return digits !== null && BigInt(digits) > HIGH_FEE_THRESHOLD;
+}

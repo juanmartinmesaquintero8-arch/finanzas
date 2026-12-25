@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { purchaseSummary, validateCardForm, validatePurchaseForm, type CardFormValues, type CardsApi, type PurchaseFormValues } from '../lib/cards';
+import { feeLooksTooHigh, purchaseSummary, validateCardForm, validatePurchaseForm, type CardFormValues, type CardsApi, type PurchaseFormValues } from '../lib/cards';
 import { addMonthsISO, formatDueDate } from '../lib/format';
 import type { Account, CardView, FeeImpact, Projection, PurchasePreview, PurchaseView } from '../lib/types';
 import { CardDebtStat } from './CardDebtStat';
@@ -283,13 +283,13 @@ describe('CardForm', () => {
 
   it('el monto y la tasa solo aparecen si aplican, con sus ayudas', async () => {
     setup();
-    expect(screen.queryByLabelText('Monto')).toBeNull();
+    expect(screen.queryByLabelText(/^Valor/)).toBeNull();
     expect(screen.queryByLabelText('Tasa')).toBeNull();
     expect(screen.queryByRole('radiogroup', { name: 'Tipo de tasa' })).toBeNull();
     expect(screen.getByText('Algunos bancos cobran el manejo únicamente en los meses en que haces una compra. Elige esto si tu banco te lo cobra así.')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('radio', { name: 'Solo los meses que uso la tarjeta' }));
-    expect(screen.getByLabelText('Monto')).toBeInTheDocument();
+    expect(screen.getByLabelText('Valor de la cuota de manejo por mes con compras')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('radio', { name: 'Con intereses' }));
     expect(screen.getByRole('radio', { name: 'Mensual (M.V.)' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('radio', { name: 'Anual (E.A.)' })).toBeInTheDocument();
@@ -312,6 +312,88 @@ describe('CardForm', () => {
     expect(a.createCard).toHaveBeenCalledWith({ name: 'Visa', dueDay: 15, cutDay: 5, paymentAccountId: 'bc', feeKind: 'NONE', rateBasis: 'MV', rateText: '5' });
   });
 
+  describe('cuota de manejo: aclaración y aviso de valor alto', () => {
+    const WARN = 'Ese valor parece muy alto para una cuota de manejo. Revisa que no sea el cupo de la tarjeta.';
+    const MONTHLY = {
+      kind: 'FIXED_MONTHLY' as const,
+      option: 'Todos los meses',
+      label: 'Valor mensual de la cuota de manejo',
+      help: 'Es lo que el banco te cobra cada mes por tener la tarjeta. No es el cupo de la tarjeta.',
+    };
+    const ON_USE = {
+      kind: 'ON_MOVEMENT' as const,
+      option: 'Solo los meses que uso la tarjeta',
+      label: 'Valor de la cuota de manejo por mes con compras',
+      help: 'Es lo que el banco te cobra en los meses en que haces una compra. No es el cupo de la tarjeta.',
+    };
+    const KINDS = [MONTHLY, ON_USE];
+    const choose = (option: string) => userEvent.click(screen.getByRole('radio', { name: option }));
+
+    it.each(KINDS)('al crear, $option dice qué valor se escribe', async ({ option, label, help }) => {
+      setup();
+      await choose(option);
+      expect(screen.getByLabelText(label)).toHaveAccessibleDescription(help);
+      expect(screen.queryByLabelText('Monto')).toBeNull();
+    });
+
+    it.each(KINDS)('al editar, $option trae su texto, y el aviso si el valor guardado es alto', ({ kind, label, help }) => {
+      setup({}, { card: card({ feeKind: kind, feeAmount: '1000000' }), onSubmit: vi.fn() });
+      const input = screen.getByLabelText(label);
+      expect(input).toHaveValue('1.000.000');
+      expect(screen.getByRole('status')).toHaveTextContent(WARN);
+      expect(input).toHaveAccessibleDescription(`${help} ${WARN}`);
+    });
+
+    it.each(KINDS)('$option: 100.000 no avisa y 100.001 sí', async ({ option, label }) => {
+      setup();
+      await choose(option);
+      const input = screen.getByLabelText(label);
+      await userEvent.type(input, '100000');
+      expect(input).toHaveValue('100.000');
+      expect(screen.queryByText(WARN)).toBeNull();
+      await userEvent.clear(input);
+      await userEvent.type(input, '100001');
+      expect(screen.getByText(WARN)).toBeInTheDocument();
+      await userEvent.clear(input);
+      expect(screen.queryByText(WARN)).toBeNull();
+    });
+
+    it('vacío, en cero o sin números no es un valor alto', () => {
+      for (const text of ['', ' ', '0', '000', 'abc', '100.000']) expect(feeLooksTooHigh(text)).toBe(false);
+      expect(feeLooksTooHigh('100.001')).toBe(true);
+    });
+
+    it('al cambiar de tipo cambia el texto y se conserva el valor; con «No cobra» no queda ni campo ni aviso', async () => {
+      setup({}, { card: card({ feeAmount: '1000000' }), onSubmit: vi.fn() });
+      await choose(ON_USE.option);
+      expect(screen.queryByLabelText(MONTHLY.label)).toBeNull();
+      expect(screen.getByLabelText(ON_USE.label)).toHaveValue('1.000.000');
+      await choose('No cobra');
+      expect(screen.queryByLabelText(ON_USE.label)).toBeNull();
+      expect(screen.queryByText(WARN)).toBeNull();
+    });
+
+    it('el aviso no bloquea crear la tarjeta', async () => {
+      const a = setup();
+      await userEvent.type(screen.getByLabelText('Nombre'), 'Visa');
+      await userEvent.type(screen.getByLabelText('Día en que pagas'), '15');
+      await userEvent.type(screen.getByLabelText('Día de corte'), '5');
+      await userEvent.click(screen.getByRole('radio', { name: 'Bancolombia' }));
+      await choose(MONTHLY.option);
+      await userEvent.type(screen.getByLabelText(MONTHLY.label), '1000000');
+      expect(screen.getByText(WARN)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Guardar tarjeta' }));
+      expect(a.createCard).toHaveBeenCalledWith(expect.objectContaining({ feeKind: 'FIXED_MONTHLY', feeAmount: '1000000' }));
+    });
+
+    it('el aviso no bloquea guardar los cambios', async () => {
+      const onSubmit = vi.fn().mockResolvedValue({ ok: true });
+      setup({}, { card: card({ feeKind: 'ON_MOVEMENT', feeAmount: '1000000' }), onSubmit });
+      await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ feeKind: 'ON_MOVEMENT', feeAmount: '1000000' }));
+    });
+  });
+
   it('muestra los errores y no envía', async () => {
     const a = setup();
     await userEvent.click(screen.getByRole('button', { name: 'Guardar tarjeta' }));
@@ -323,7 +405,7 @@ describe('CardForm', () => {
   it('al editar viene precargada', () => {
     setup({}, { card: card({ rateBasis: 'EA', rateText: '26,82' }), onSubmit: vi.fn() });
     expect(screen.getByLabelText('Nombre')).toHaveValue('Visa Bancolombia');
-    expect(screen.getByLabelText('Monto')).toHaveValue('18.000');
+    expect(screen.getByLabelText('Valor mensual de la cuota de manejo')).toHaveValue('18.000');
     expect(screen.getByLabelText('Tasa')).toHaveValue('26,82');
     expect(screen.getByRole('radio', { name: 'Anual (E.A.)' })).toHaveAttribute('aria-checked', 'true');
   });
