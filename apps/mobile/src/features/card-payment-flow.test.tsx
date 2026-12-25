@@ -40,7 +40,7 @@ describe('Pagar tarjeta de punta a punta', () => {
 
     // 1) Parcial: cubre primero el interés vencido y luego parte del capital; lo que falta sigue vencido.
     await userEvent.click(await screen.findByRole('button', { name: 'Pagar tarjeta Visa' }));
-    expect(await screen.findByRole('button', { name: 'Pago mínimo $246.000' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Pago mínimo$246.000' })).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('¿Cuánto pagaste?'), '100000');
     await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
     expect(await screen.findByRole('heading', { name: 'Así se reparte tu pago de $100.000' })).toBeInTheDocument();
