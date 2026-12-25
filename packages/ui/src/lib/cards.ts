@@ -321,7 +321,7 @@ export function purchaseSplit(p: CardPaymentPreview['purchases'][number], today:
   return { label: `${p.description}:`, text };
 }
 
-/** Por encima de este valor mensual (en pesos) la cuota de manejo parece ser el cupo de la tarjeta. */
+/** Por encima de este valor (en pesos, por cada mes que se cobra) la cuota de manejo parece ser el cupo de la tarjeta. */
 export const HIGH_FEE_THRESHOLD = 100_000n;
 
 /** Aviso no bloqueante: ¿el valor escrito parece demasiado alto para una cuota de manejo? */

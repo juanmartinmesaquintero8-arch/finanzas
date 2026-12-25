@@ -17,6 +17,17 @@ const FEE_OPTIONS: { value: CardFeeKind; label: string }[] = [
   { value: 'FIXED_MONTHLY', label: 'Todos los meses' },
   { value: 'ON_MOVEMENT', label: 'Solo los meses que uso la tarjeta' },
 ];
+/** Qué valor se escribe según cuándo cobra el banco. */
+const FEE_COPY: Record<Exclude<CardFeeKind, 'NONE'>, { label: string; help: string }> = {
+  FIXED_MONTHLY: {
+    label: 'Valor mensual de la cuota de manejo',
+    help: 'Es lo que el banco te cobra cada mes por tener la tarjeta. No es el cupo de la tarjeta.',
+  },
+  ON_MOVEMENT: {
+    label: 'Valor de la cuota de manejo por mes con compras',
+    help: 'Es lo que el banco te cobra en los meses en que haces una compra. No es el cupo de la tarjeta.',
+  },
+};
 const INTEREST_OPTIONS: { value: 'NO' | 'YES'; label: string }[] = [
   { value: 'NO', label: 'Sin intereses' },
   { value: 'YES', label: 'Con intereses' },
@@ -56,7 +67,7 @@ export function CardForm({ accounts, checkRate, onSubmit, onDone, onCancel, card
   const { pending, error, submit } = useSubmit(onDone);
 
   const looksAnnual = hasInterest && rateText.trim() !== '' && !!checkRate(rateText, rateBasis).warning;
-  const feeTooHigh = feeKind !== 'NONE' && feeLooksTooHigh(feeAmountText);
+  const feeTooHigh = feeLooksTooHigh(feeAmountText);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -132,13 +143,13 @@ export function CardForm({ accounts, checkRate, onSubmit, onDone, onCancel, card
       {feeKind !== 'NONE' && (
         <div className={ui.field}>
           <label className={ui.label} htmlFor="cc-fee">
-            Valor mensual de la cuota de manejo
+            {FEE_COPY[feeKind].label}
           </label>
-          <input id="cc-fee" className={ui.input} inputMode="numeric" autoComplete="off" placeholder="$ 0" value={feeAmountText} aria-invalid={errors.feeAmount ? 'true' : undefined} aria-describedby="cc-fee-help" onChange={(e) => setFeeAmountText(formatGroupedDigits(e.target.value))} />
-          <p id="cc-fee-help" className={styles.help}>Es lo que el banco te cobra cada mes por tener la tarjeta. No es el cupo de la tarjeta.</p>
+          <input id="cc-fee" className={ui.input} inputMode="numeric" autoComplete="off" placeholder="$ 0" value={feeAmountText} aria-invalid={errors.feeAmount ? 'true' : undefined} aria-describedby={feeTooHigh ? 'cc-fee-help cc-fee-warning' : 'cc-fee-help'} onChange={(e) => setFeeAmountText(formatGroupedDigits(e.target.value))} />
+          <p id="cc-fee-help" className={styles.help}>{FEE_COPY[feeKind].help}</p>
           {errors.feeAmount && <p className={ui.error}>{errors.feeAmount}</p>}
           {feeTooHigh && (
-            <p role="status" className={styles.warning}>
+            <p id="cc-fee-warning" role="status" className={styles.warning}>
               Ese valor parece muy alto para una cuota de manejo. Revisa que no sea el cupo de la tarjeta.
             </p>
           )}
