@@ -233,10 +233,10 @@ describe('formulario «Pagar tarjeta»', () => {
   it('tres opciones: Pago mínimo y Pago total llenan el monto; Otro valor lo borra y enfoca el campo', async () => {
     setup([card()], { paymentShortcuts: vi.fn().mockResolvedValue({ ok: true, thisMonth: '130000', max: '1005000' }) });
     const amount = await openForm();
-    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo $130.000' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo$130.000' }));
     expect(amount).toHaveValue('130.000');
     expect(pressed()).toEqual(['Pago mínimo$130.000']);
-    await userEvent.click(screen.getByRole('button', { name: 'Pago total $1.005.000' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Pago total$1.005.000' }));
     expect(amount).toHaveValue('1.005.000');
     expect(pressed()).toEqual(['Pago total$1.005.000']);
     expect(amount).not.toHaveFocus();
@@ -250,7 +250,7 @@ describe('formulario «Pagar tarjeta»', () => {
   it('con el teclado también: se elige con Enter o espacio y se sigue escribiendo en el campo', async () => {
     setup();
     const amount = await openForm();
-    (await screen.findByRole('button', { name: 'Pago mínimo $136.000' })).focus();
+    (await screen.findByRole('button', { name: 'Pago mínimo$136.000' })).focus();
     await userEvent.keyboard('{Enter}');
     expect(amount).toHaveValue('136.000');
     await userEvent.tab();
@@ -263,7 +263,7 @@ describe('formulario «Pagar tarjeta»', () => {
   it('al corregir el monto, la opción deja de verse elegida', async () => {
     setup();
     const amount = await openForm();
-    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo $136.000' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo$136.000' }));
     await userEvent.type(amount, '{Backspace}');
     expect(amount).toHaveValue('13.600');
     expect(pressed()).toEqual(['Otro valor']);
@@ -272,7 +272,7 @@ describe('formulario «Pagar tarjeta»', () => {
   it('sin pago mínimo no se ofrece; quedan Pago total y Otro valor', async () => {
     setup([card()], { paymentShortcuts: vi.fn().mockResolvedValue({ ok: true, thisMonth: '0', max: '1005000' }) });
     await openForm();
-    await screen.findByRole('button', { name: 'Pago total $1.005.000' });
+    await screen.findByRole('button', { name: 'Pago total$1.005.000' });
     expect(chips().map((c) => c.textContent)).toEqual(['Pago total$1.005.000', 'Otro valor']);
   });
 
@@ -281,9 +281,9 @@ describe('formulario «Pagar tarjeta»', () => {
       paymentShortcuts: vi.fn(async (_id: string, paidOn: string) => ({ ok: true as const, thisMonth: paidOn === TODAY ? '136000' : '118000', max: '936000' })),
     });
     const amount = await openForm();
-    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo $136.000' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo$136.000' }));
     fireEvent.change(screen.getByLabelText('Fecha del pago'), { target: { value: '2026-11-01' } });
-    await screen.findByRole('button', { name: 'Pago mínimo $118.000' });
+    await screen.findByRole('button', { name: 'Pago mínimo$118.000' });
     expect(amount).toHaveValue('136.000');
     expect(pressed()).toEqual([]);
   });
@@ -307,13 +307,13 @@ describe('formulario «Pagar tarjeta»', () => {
       await act(async () => finish(good));
       expect(options()).toHaveAttribute('aria-busy', 'false');
       expect(chips().map((c) => c.textContent)).toEqual(['Pago mínimo$136.000', 'Pago total$936.000', 'Otro valor']);
-      expect(screen.getByRole('button', { name: 'Pago total $936.000' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Pago total$936.000' })).toBeEnabled();
     });
 
     it('fecha que no se permite: dice el motivo del servicio, deja escribir el monto y al corregir la fecha vuelven', async () => {
       setup([card()], { paymentShortcuts: vi.fn(async (_id: string, paidOn: string) => (paidOn === TODAY ? good : { ok: false as const, error: BEFORE_LAST })) });
       const amount = await openForm();
-      await screen.findByRole('button', { name: 'Pago total $936.000' });
+      await screen.findByRole('button', { name: 'Pago total$936.000' });
       const date = screen.getByLabelText('Fecha del pago');
       fireEvent.change(date, { target: { value: '2026-11-01' } });
       expect(await within(options()).findByRole('alert')).toHaveTextContent(BEFORE_LAST);
@@ -322,7 +322,7 @@ describe('formulario «Pagar tarjeta»', () => {
       expect(amount).toHaveValue('50.000');
       expect(screen.getByRole('alert')).toHaveTextContent(BEFORE_LAST);
       fireEvent.change(date, { target: { value: TODAY } });
-      expect(await screen.findByRole('button', { name: 'Pago total $936.000' })).toBeEnabled();
+      expect(await screen.findByRole('button', { name: 'Pago total$936.000' })).toBeEnabled();
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
@@ -347,7 +347,7 @@ describe('formulario «Pagar tarjeta»', () => {
       await openForm();
       expect(await within(options()).findByRole('alert')).toHaveTextContent(message);
       await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
-      expect(await screen.findByRole('button', { name: 'Pago mínimo $136.000' })).toBeEnabled();
+      expect(await screen.findByRole('button', { name: 'Pago mínimo$136.000' })).toBeEnabled();
       expect(screen.queryByRole('alert')).toBeNull();
       expect(options()).toHaveFocus();
       expect(a.paymentShortcuts).toHaveBeenCalledTimes(2);
@@ -367,7 +367,7 @@ describe('formulario «Pagar tarjeta»', () => {
       const OUT_OF_RANGE = 'La fecha debe estar entre el año 2000 y el 2100.';
       const a = setup([card()], { paymentShortcuts: vi.fn(async (_id: string, paidOn: string) => (paidOn === TODAY ? good : { ok: false as const, error: paidOn === '2101-04-10' ? OUT_OF_RANGE : BEFORE_LAST })) });
       await openForm();
-      await screen.findByRole('button', { name: 'Pago total $936.000' });
+      await screen.findByRole('button', { name: 'Pago total$936.000' });
       const date = screen.getByLabelText('Fecha del pago');
       for (const partial of ['0002-04-10', '0020-04-10', '0202-04-10']) {
         fireEvent.change(date, { target: { value: partial } });
@@ -385,10 +385,10 @@ describe('formulario «Pagar tarjeta»', () => {
       const paymentShortcuts = vi.fn().mockResolvedValueOnce({ ok: true, thisMonth: '136000', max: '1200000' }).mockResolvedValue({ ok: true, thisMonth: '0', max: '900000' });
       setup([card()], { paymentShortcuts, previewCardPayment: vi.fn().mockResolvedValue({ ok: false, error: 'El máximo que puedes pagar es $900.000.' }) });
       await openForm();
-      await userEvent.click(await screen.findByRole('button', { name: 'Pago total $1.200.000' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Pago total$1.200.000' }));
       await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
-      expect(await screen.findByRole('button', { name: 'Pago total $900.000' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Pago total $1.200.000' })).toBeNull();
+      expect(await screen.findByRole('button', { name: 'Pago total$900.000' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Pago total$1.200.000' })).toBeNull();
       expect(screen.getByRole('alert')).toHaveTextContent('El máximo que puedes pagar es $900.000.');
       expect(pressed()).toEqual([]);
     });
@@ -430,7 +430,7 @@ describe('formulario «Pagar tarjeta»', () => {
     await userEvent.type(amount, '999999');
     await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('El máximo que puedes pagar es $936.000.');
-    await userEvent.click(screen.getByRole('button', { name: 'Pago total $936.000' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Pago total$936.000' }));
     expect(screen.queryByRole('alert')).toBeNull();
     expect(amount).not.toHaveAttribute('aria-invalid');
   });
@@ -626,7 +626,7 @@ describe('desglose antes de confirmar', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Sí, registrar el pago' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(CARD_CHANGED);
     await userEvent.click(screen.getByRole('button', { name: 'Corregir' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo $118.000' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Pago mínimo$118.000' }));
     expect(screen.getByLabelText('¿Cuánto pagaste?')).toHaveValue('118.000');
     await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
     await screen.findByRole('heading', { name: /^Así se reparte/ });
