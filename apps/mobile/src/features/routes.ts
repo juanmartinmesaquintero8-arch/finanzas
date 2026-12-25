@@ -18,6 +18,8 @@ export const routes = {
   scheduled: '/programados',
   scheduledIncomes: '/programados?tipo=ingresos',
   scheduledCards: '/programados?tipo=tarjetas',
+  /** Abre Tarjetas directo en «Pagar tarjeta» de esa tarjeta. */
+  payCard: (id: string) => `/programados?tipo=tarjetas&pagar=${encodeURIComponent(id)}`,
   settings: '/ajustes',
   newAccount: '/cuentas/nueva',
   editAccount: (id: string) => `/cuentas/editar?id=${id}`,

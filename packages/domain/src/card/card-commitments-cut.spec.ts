@@ -112,3 +112,26 @@ describe('billingMonthOf', () => {
     expect(billingMonthOf(d('2026-02-28'), 31)).toBe('2026-02');
   });
 });
+
+describe('manejo por movimiento con el corte cambiado', () => {
+  // Pago 15, corte 1 hasta el 14 dic; desde el 15 dic, corte 28.
+  const moved = () => card({ fee: onMove, cutDay: 28, cutHistory: [{ until: d('2026-12-14'), cutDay: 1 }], feeStartMonth: '2026-10' });
+
+  it('una compra después del cambio no crea una cuota en un extracto que ya cortó', () => {
+    const before = wholeYear(moved(), [purchase('2026-10-20', 'p0')]);
+    const after = wholeYear(moved(), [purchase('2026-10-20', 'p0'), purchase('2026-12-20', 'p1')]);
+    expect(pairs(before)).toEqual([['2026-11', '2026-11-15']]);
+    // La compra del 20 dic entra en el extracto que corta el 28 dic, que no tiene cuota propia: va con la de enero.
+    expect(pairs(after)).toEqual([
+      ['2026-11', '2026-11-15'],
+      ['2027-01', '2027-02-15'],
+    ]);
+    expect(billingMonthOf(d('2026-12-20'), moved().cuts)).toBe('2027-01');
+  });
+
+  it('las compras de antes del cambio siguen en su mes', () => {
+    expect(billingMonthOf(d('2026-11-20'), moved().cuts)).toBe('2026-12');
+    expect(billingMonthOf(d('2026-12-01'), moved().cuts)).toBe('2026-12');
+    expect(billingMonthOf(d('2027-01-20'), moved().cuts)).toBe('2027-01');
+  });
+});

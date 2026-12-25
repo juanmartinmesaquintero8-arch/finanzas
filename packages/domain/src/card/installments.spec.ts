@@ -1,6 +1,7 @@
+import { cutSchedule } from './cut-schedule';
 import { Money } from '../money/money';
 import { CardPurchase, CardPurchaseProps } from './card-purchase';
-import { buildInstallmentPlan, cardDebt, defaultFirstDueDate, planSummary, settleOffer } from './installments';
+import { buildInstallmentPlan, cardDebt, defaultFirstDueDate, firstDueDateFor, planSummary, settleOffer } from './installments';
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
 const iso = (xs: { dueDate: Date }[]) => xs.map((x) => x.dueDate.toISOString().slice(0, 10));
@@ -149,27 +150,36 @@ describe('propiedades del plan', () => {
   const counts = [1, 2, 3, 7, 11, 12, 13, 24, 36, 48, 71, 72];
   const rates = [0, 1, 19_997, 20_000, 100_000];
 
-  it('capital suma D; total e interés no suben; ningún capital negativo', () => {
+  // Timeout explícito: cientos de miles de comprobaciones tardan más de 5 s en equipos lentos o con batería.
+  it('capital suma D; total e interés no suben; ningún capital negativo', { timeout: 30_000 }, () => {
     let cases = 0;
     for (const D of amounts) {
       for (const N of counts) {
         const rate = rates[Number(next(BigInt(rates.length)))];
         const plan = buildInstallmentPlan(make({ amount: D, installments: N, monthlyRatePpm: rate }));
-        expect(plan).toHaveLength(N);
-        const sum = plan.reduce((a, i) => a + i.capital.amount, 0n);
-        expect(sum).toBe(D);
-        for (let k = 0; k < N; k++) {
+        // Se guarda el primer incumplimiento y se afirma una sola vez por caso (expect por cuota era lo lento).
+        let broken: string | null = null;
+        const check = (ok: boolean, what: string) => {
+          if (!ok && broken === null) broken = what;
+        };
+        check(plan.length === N, 'tiene N cuotas');
+        check(plan.reduce((a, i) => a + i.capital.amount, 0n) === D, 'el capital suma D');
+        for (let k = 0; k < plan.length; k++) {
           const inst = plan[k];
-          expect(inst.number).toBe(k + 1);
-          expect(inst.capital.amount >= 0n).toBe(true);
-          expect(inst.interest.amount >= 0n).toBe(true);
-          expect(inst.total.amount).toBe(inst.capital.amount + inst.interest.amount);
+          check(inst.number === k + 1, `cuota ${k}: número`);
+          check(inst.capital.amount >= 0n, `cuota ${k}: capital no negativo`);
+          check(inst.interest.amount >= 0n, `cuota ${k}: interés no negativo`);
+          check(inst.total.amount === inst.capital.amount + inst.interest.amount, `cuota ${k}: total = capital + interés`);
           if (k > 0) {
-            expect(inst.total.amount <= plan[k - 1].total.amount).toBe(true);
-            expect(inst.interest.amount <= plan[k - 1].interest.amount).toBe(true);
-            expect(inst.balanceBefore.amount).toBe(plan[k - 1].balanceBefore.amount - plan[k - 1].capital.amount);
+            check(inst.total.amount <= plan[k - 1].total.amount, `cuota ${k}: el total no sube`);
+            check(inst.interest.amount <= plan[k - 1].interest.amount, `cuota ${k}: el interés no sube`);
+            check(
+              inst.balanceBefore.amount === plan[k - 1].balanceBefore.amount - plan[k - 1].capital.amount,
+              `cuota ${k}: el saldo encadena`,
+            );
           }
         }
+        expect(broken, `caso D=${D}, N=${N}, tasa=${rate}`).toBeNull();
         cases++;
       }
     }
@@ -208,7 +218,7 @@ describe('cardDebt', () => {
     expect(cardDebt([a, b]).amount).toBe(1_000_000n + 100n);
   });
   it('no mezcla monedas', () => {
-    const usd = CardPurchase.create({ ...make().toProps(), id: 'u', amount: Money.of(5, 'USD') });
+    const usd = CardPurchase.create({ ...make().toProps(), id: 'u', amount: Money.of(5, 'USD'), commission: Money.zero('USD') });
     expect(() => cardDebt([make(), usd])).toThrow();
   });
   it('no suma compras cerradas ni pagadas', () => {
@@ -216,5 +226,15 @@ describe('cardDebt', () => {
     const paid = make({ id: 'p4', paidInstallments: 12 });
     expect(cardDebt([closed, paid]).amount).toBe(0n);
     expect(cardDebt([]).amount).toBe(0n);
+  });
+});
+
+describe('firstDueDateFor con la regla del corte (historial)', () => {
+  it('una compra de antes del cambio entra en el extracto que cortó con el día viejo', () => {
+    // Corte 1 hasta el 15 de diciembre; desde el 16, corte 28. Paga el 15.
+    const rule = cutSchedule(28, [{ until: new Date(Date.UTC(2026, 11, 15)), cutDay: 1 }], 15);
+    expect(firstDueDateFor(new Date(Date.UTC(2026, 10, 30)), 15, rule)).toEqual(new Date(Date.UTC(2026, 11, 15)));
+    expect(firstDueDateFor(new Date(Date.UTC(2026, 11, 2)), 15, rule)).toEqual(new Date(Date.UTC(2027, 0, 15)));
+    expect(firstDueDateFor(new Date(Date.UTC(2026, 11, 29)), 15, rule)).toEqual(new Date(Date.UTC(2027, 1, 15)));
   });
 });

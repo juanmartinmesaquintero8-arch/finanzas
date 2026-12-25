@@ -4,6 +4,10 @@ export * from './lib/format';
 export * from './lib/validation';
 export * from './lib/domain-helpers';
 export * from './lib/cards';
+export * from './lib/cut-change';
+export * from './lib/upcoming';
+export * from './lib/payment-alerts';
+export * from './lib/card-months';
 export type { ActionResult } from './lib/action-result';
 
 // Estilos compartidos
@@ -26,6 +30,7 @@ export { ScheduledList } from './components/ScheduledList';
 export { ScheduledScreen } from './components/ScheduledScreen';
 export { TransactionTypeChips, TRANSACTION_TYPE_OPTIONS } from './components/TransactionTypeChips';
 export { UpcomingCommitments } from './components/UpcomingCommitments';
+export { PaymentAlerts } from './components/PaymentAlerts';
 export { SpendingBreakdown } from './components/SpendingBreakdown';
 export { SpendingHomeCard } from './components/SpendingHomeCard';
 export { HistoryViewSwitch } from './components/HistoryViewSwitch';

@@ -19,7 +19,8 @@
       "multer": "^2.5.0",
       "postcss": "^8.5.23",
       "sharp": "^0.35.5",
-      "deepmerge-ts": "^8.0.2"
+      "deepmerge-ts": "^8.0.2",
+      "effect": "^3.22.1"
     }
   },
   "devDependencies": {

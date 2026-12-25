@@ -54,8 +54,8 @@ async function seedBasics(svc: AppServices) {
 }
 
 describe('copia v2: ingresos programados', () => {
-  it('la versión del formato es 3 y el tope de ingresos es 2.000', () => {
-    expect(BACKUP_VERSION).toBe(5);
+  it('la versión del formato es 6 y el tope de ingresos es 2.000', () => {
+    expect(BACKUP_VERSION).toBe(8);
     expect(MAX_ITEMS.scheduledIncomes).toBe(2000);
   });
 
@@ -67,7 +67,7 @@ describe('copia v2: ingresos programados', () => {
     const { text, problem } = await s.backup.create();
     expect(problem).toBeNull();
     const file = JSON.parse(text);
-    expect(file.version).toBe(BACKUP_VERSION);
+    expect(file.version).toBe(7); // Sin historial del corte, la copia sale como v7.
     expect(file.scheduledIncomes).toHaveLength(1);
 
     const otherName = `bk2-otro-${Math.random()}`;

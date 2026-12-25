@@ -1,6 +1,8 @@
 import type { ActionResult } from './action-result';
-import { formatDueDate, formatMoneyCompact, monthName, parseAmountInput } from './format';
+import { addMonthsISO, formatDueDate, formatMoneyCompact, parseAmountInput } from './format';
 import type {
+  AdjustmentInput,
+  AdjustmentPreviewResult,
   CardFeeKind,
   CardInput,
   CardPaymentInput,
@@ -8,8 +10,10 @@ import type {
   CardPaymentPreviewInput,
   CardPaymentPreviewResult,
   CardPaymentShortcuts,
+  CardStatementView,
   CardView,
   FeeImpact,
+  InstallmentView,
   PurchaseInput,
   PurchasePreview,
   PurchasePreviewResult,
@@ -37,6 +41,12 @@ export interface CardsApi {
   cardChangeImpact(cardId: string, input: CardInput): Promise<FeeImpact>;
   purchaseRemovalImpact(purchaseId: string): Promise<FeeImpact>;
   purchaseChangeImpact(purchaseId: string, input: PurchaseInput): Promise<FeeImpact>;
+  /** Cuadrar una compra con el extracto: antes y después sin escribir nada, guardar y quitar el ajuste. */
+  previewAdjustment(purchaseId: string, input: AdjustmentInput): Promise<AdjustmentPreviewResult>;
+  adjustPurchase(purchaseId: string, input: AdjustmentInput): Promise<ActionResult>;
+  removeAdjustment(purchaseId: string): Promise<ActionResult>;
+  /** Fecha límite del extracto que se cuadra hoy ('YYYY-MM-DD'), con el mismo «hoy» con que se guarda el ajuste. */
+  statementDueDate(dueDay: number): string;
   checkRate(text: string, basis: RateBasis): RateCheck;
   suggestFirstDueDate(card: Pick<CardView, 'dueDay' | 'cutDay'>, purchaseDate: string): string | null;
   /** Con `agreed`, calcula con lo que ya se pactó en esa compra y no con la tasa actual de la tarjeta. */
@@ -120,10 +130,18 @@ export interface PurchaseFormValues {
   category: string;
   paidText: string;
   withoutInterest: boolean;
+  isAdvance: boolean;
+  /** Solo cuenta si es un avance. */
+  commissionText: string;
 }
 
 export function installmentsOf(choice: string, otherText: string): number | null {
   return choice === 'Otro' ? wholeIn(otherText, 1, MAX_INSTALLMENTS) : wholeIn(choice, 1, MAX_INSTALLMENTS);
+}
+
+/** Pesos enteros escritos en un campo donde 0 es válido (p. ej. la comisión: «sin comisión»); null si está vacío. */
+function commissionOf(text: string): string | null {
+  return /\d/.test(text) ? (parseAmountInput(text) ?? '0') : null;
 }
 
 export function validatePurchaseForm(v: PurchaseFormValues): ValidationResult<PurchaseInput> {
@@ -139,13 +157,49 @@ export function validatePurchaseForm(v: PurchaseFormValues): ValidationResult<Pu
   else if (v.purchaseDate && v.firstDueDate < v.purchaseDate) errors.firstDueDate = 'La primera cuota no puede ser antes de la compra.';
   const paid = v.paidText.trim() === '' ? 0 : wholeIn(v.paidText, 0, MAX_INSTALLMENTS);
   if (paid === null || (installments !== null && paid > installments)) errors.paid = 'Las cuotas ya pagadas no pueden ser más que el total de cuotas.';
+  const commission = v.isAdvance ? commissionOf(v.commissionText) : undefined;
+  if (commission === null) errors.commission = 'Escribe la comisión del avance.';
+  else if (commission && amount && BigInt(commission) > BigInt(amount)) errors.commission = 'La comisión no puede ser mayor que el monto.';
   if (Object.keys(errors).length > 0 || !amount || installments === null) return { ok: false, errors };
   const value: PurchaseInput = { cardId: v.cardId, description: v.description.trim(), amount, installments, purchaseDate: v.purchaseDate, firstDueDate: v.firstDueDate };
   const category = v.category.trim();
   if (category) value.category = category;
   if (paid) value.paidInstallments = paid;
   if (v.withoutInterest) value.withoutInterest = true;
+  if (commission) value.commission = commission;
   return { ok: true, value };
+}
+
+/** Lo que se escribe para cuadrar una compra con el extracto. `dueDate` es la fecha límite que se muestra. */
+export interface AdjustmentFormValues {
+  capitalText: string;
+  interestText: string;
+  balanceText: string;
+  remainingText: string;
+  nextDueDate: string;
+  dueDate: string;
+}
+
+export function validateAdjustmentForm(v: AdjustmentFormValues): ValidationResult<AdjustmentInput> {
+  const errors: FieldErrors = {};
+  // Aquí el 0 es una respuesta válida: «el extracto no cobra capital» no es lo mismo que dejar el campo vacío.
+  const capital = commissionOf(v.capitalText);
+  if (capital === null) errors.capital = 'Escribe el capital que cobra el extracto (0 si no cobra).';
+  const interest = commissionOf(v.interestText);
+  if (interest === null) errors.interest = 'Escribe los intereses que cobra el extracto (0 si no cobra).';
+  const balance = commissionOf(v.balanceText);
+  if (balance === null) errors.balance = 'Escribe el saldo que queda (0 si no queda).';
+  let remaining: number | null = null;
+  if (balance === '0') {
+    remaining = v.remainingText.trim() === '' ? 0 : wholeIn(v.remainingText, 0, 0);
+    if (remaining === null) errors.remaining = 'Si no queda saldo, no quedan cuotas: escribe 0.';
+  } else if (balance !== null) {
+    remaining = wholeIn(v.remainingText, 1, MAX_INSTALLMENTS);
+    if (remaining === null) errors.remaining = 'Las cuotas que faltan van de 1 a 72.';
+  }
+  if (!v.nextDueDate || v.nextDueDate <= v.dueDate) errors.nextDueDate = 'La siguiente cuota va después de la fecha límite.';
+  if (Object.keys(errors).length > 0 || capital === null || interest === null || balance === null || remaining === null) return { ok: false, errors };
+  return { ok: true, value: { capital, interest, balance, remaining, nextDueDate: v.nextDueDate } };
 }
 
 /** El aviso antes de confirmar un cambio que afecta cuotas de manejo sin pagar; null si no afecta ninguna. */
@@ -164,22 +218,59 @@ export function feeImpactText(impact: FeeImpact): string | null {
   return parts.length > 0 ? parts.join(' ') : null;
 }
 
-const money = formatMoneyCompact;
-const at = (i: { total: string; dueDate: string }, today: string) => `${money(i.total)} el ${formatDueDate(i.dueDate, today)}`;
+/** Una línea del extracto; `negative` si resta. */
+export interface StatementLine {
+  label: string;
+  amount: string;
+  negative?: true;
+}
 
-/** El párrafo de la confirmación. Si ya hay cuotas pagadas habla solo de lo que falta. */
+/** Las líneas que forman el pago mínimo, en el orden del extracto y sin las que están en cero. */
+export function statementLines(s: CardStatementView): StatementLine[] {
+  const lines: StatementLine[] = [
+    { label: 'Cuotas del mes', amount: s.installments },
+    { label: 'Intereses', amount: s.interest },
+    { label: 'Cuota de manejo', amount: s.fees },
+    { label: 'Comisiones', amount: s.commissions },
+    { label: 'Adelanto aplicado', amount: s.advance, negative: true },
+  ];
+  return lines.filter((l) => BigInt(l.amount) !== 0n);
+}
+
+const money = formatMoneyCompact;
+
+/** Las cuotas de una compra nueva, solo su capital. La división exacta deja los pesos que sobran en la primera; las demás son iguales. */
+function installmentsText({ totalCount: n, installments }: PurchasePreview, on: (i: InstallmentView) => string): string {
+  const first = installments[0]!;
+  const last = installments[n - 1]!;
+  if (n === 1) return `Vas a pagar 1 cuota de ${money(first.capital)} el ${on(first)}.`;
+  if (first.capital === last.capital) return `Vas a pagar ${n} cuotas de ${money(first.capital)}: la primera el ${on(first)} y la última el ${on(last)}.`;
+  const rest = n === 2 ? `la última de ${money(last.capital)} el ${on(last)}` : `${n - 1} de ${money(last.capital)} hasta el ${on(last)}`;
+  return `Vas a pagar ${n} cuotas: la primera de ${money(first.capital)} el ${on(first)} y ${rest}.`;
+}
+
+/**
+ * El párrafo de la confirmación: cada cuota con solo su capital, y la comisión y los intereses aparte, de modo que
+ * lo que se lee suma el total. Si ya hay cuotas pagadas habla solo de lo que falta.
+ */
 export function purchaseSummary(p: PurchasePreview, today: string): string {
-  if (p.remainingCount === 0) return `Ya tienes pagadas las ${p.totalCount} cuotas. No queda nada por pagar.`;
-  const first = p.installments[0]!;
-  const last = p.installments[p.installments.length - 1]!;
+  const settled = BigInt(p.settledCommission) > 0n ? ` La comisión de ${money(p.settledCommission)} se da por pagada.` : '';
+  if (p.remainingCount === 0) return `Ya tienes pagadas las ${p.totalCount} cuotas. No queda nada por pagar.${settled}`;
+  const on = (i: InstallmentView) => formatDueDate(i.dueDate, today);
   if (p.remainingCount < p.totalCount) {
-    const totals = `Intereses por pagar: ${money(p.totalInterest)}. Total por pagar: ${money(p.totalToPay)}.`;
-    if (p.remainingCount === 1) return `Te falta 1 de ${p.totalCount} cuotas: ${at(first, today)}. ${totals}`;
-    return `Te faltan ${p.remainingCount} de ${p.totalCount} cuotas. La próxima: ${at(first, today)}. La última: ${at(last, today)}. ${totals}`;
+    const at = (i: InstallmentView) => `${money(i.capital)} el ${on(i)}`;
+    const first = p.installments[0]!;
+    const last = p.installments[p.installments.length - 1]!;
+    const interest = BigInt(p.totalInterest) > 0n ? `Intereses por pagar: ${money(p.totalInterest)}. ` : '';
+    const totals = `${interest}Total por pagar: ${money(p.totalToPay)}.${settled}`;
+    if (p.remainingCount === 1) return `Te falta 1 de ${p.totalCount} cuotas: ${at(first)}. ${totals}`;
+    return `Te faltan ${p.remainingCount} de ${p.totalCount} cuotas. La próxima: ${at(first)}. La última: ${at(last)}. ${totals}`;
   }
-  const totals = `Intereses en total: ${money(p.totalInterest)}. Total a pagar: ${money(p.totalToPay)}.`;
-  if (p.totalCount === 1) return `Vas a pagar 1 cuota: ${at(first, today)}. ${totals}`;
-  return `Vas a pagar ${p.totalCount} cuotas. La primera: ${at(first, today)}. La última: ${at(last, today)}. ${totals}`;
+  const single = p.totalCount === 1;
+  const sentences = [installmentsText(p, on)];
+  if (BigInt(p.commission) > 0n) sentences.push(`Comisión: ${money(p.commission)} con ${single ? 'esa' : 'la primera'} cuota.`);
+  if (BigInt(p.totalInterest) > 0n) sentences.push(`Intereses estimados: ${money(p.totalInterest)}, se cobran aparte${single ? '' : ' cada mes'}.`);
+  return [...sentences, `Total a pagar: ${money(p.totalToPay)}.`].join(' ');
 }
 
 /** Identificador de un pago único, creado al abrir el formulario: repetirlo no registra el pago dos veces. */
@@ -190,17 +281,44 @@ export function newPaymentId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** 'mayo de 2027' a partir de '2027-05-15'. */
-export function monthAndYear(day: string): string {
-  return `${monthName(day.slice(0, 7))} de ${day.slice(0, 4)}`;
+/** 'A', 'A y B' o 'A, B y C'. */
+function inWords(parts: readonly string[]): string {
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}`;
+}
+
+/** La fecha de un pago: «18 ene» si es el próximo 18 de enero; de ahí en adelante, o si ya pasó, con el año si no es el de hoy. */
+function paymentDate(date: string, today: string): string {
+  const isNext = date >= today && date < addMonthsISO(today, 12);
+  return formatDueDate(date, isNext ? date : today);
 }
 
 /**
- * Cómo quedaría la compra que sigue debiendo después de la plata de más (la elegida, o la siguiente si
- * la elegida queda pagada). null si con este pago no queda ninguna cuota: entonces no hay nada que elegir.
+ * La línea de una compra en el desglose, solo con las partes que recibe: lo que se debía (capital, intereses,
+ * comisión), lo que va al pago siguiente y lo que baja sus cuotas siguientes, con cuántas quedan y de cuánto.
+ * Lo que se lee suma lo que recibe la compra. null si no recibe nada.
  */
-export function extraOutcome(preview: CardPaymentPreview): CardPaymentPreview['outcomes'][number] | null {
-  return preview.outcomes.find((o) => o.SHORTEN.remainingInstallments > 0 && o.SHORTEN.endDate !== null) ?? null;
+export function purchaseSplit(p: CardPaymentPreview['purchases'][number], today: string): { label: string; text: string } | null {
+  const parts = [
+    { amount: p.capital, of: 'de capital' },
+    { amount: p.interest, of: 'de intereses' },
+    { amount: p.commission, of: 'de comisión' },
+  ].filter((part) => BigInt(part.amount) > 0n);
+  const sentences: string[] = [];
+  if (parts.length > 0) sentences.push(inWords(parts.map((part) => `${money(part.amount)} ${part.of}`)));
+  const first = p.advanceDueDates[0];
+  if (BigInt(p.advanceCapital) > 0n && first !== undefined) {
+    const where = p.advanceDueDates.length === 1 ? 'al pago del' : 'a los pagos desde el';
+    sentences.push(`${money(p.advanceCapital)} ${where} ${paymentDate(first, today)}`);
+  }
+  if (BigInt(p.extra) > 0n && p.lowered) {
+    const left = p.lowered.count === 1 ? 'queda 1' : `quedan ${p.lowered.count}`;
+    sentences.push(`${money(p.extra)} bajan tus cuotas siguientes: ${left} de ${money(p.lowered.amount)}`);
+  }
+  if (sentences.length === 0) return null;
+  if (p.paidOff) sentences.push(`${p.description} queda pagada`);
+  // Una sola parte de lo que se debía se lee sin punto final, como siempre; lo demás son frases completas.
+  const text = sentences.length === 1 && parts.length > 0 ? sentences[0] : `${sentences.join('. ')}.`;
+  return { label: `${p.description}:`, text };
 }
 
 /** Por encima de este valor mensual (en pesos) la cuota de manejo parece ser el cupo de la tarjeta. */

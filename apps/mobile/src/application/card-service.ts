@@ -1,23 +1,31 @@
 import {
   CardPurchase,
   CreditCard,
+  addDaysUTC,
+  firstBreakingPayment,
+  type CutInput,
+  cutSchedule,
   InterestRate,
   Money,
   TransactionFactory,
   UnknownAccountError,
+  beyondDue,
   buildInstallmentPlan,
   billingMonthOf,
   cardDebtWithPayments,
-  cardDue,
-  purchaseBalances,
-  purchaseSchedule,
+  cardSnapshot,
+  cardStatement,
+  commissionOwed,
   type Allocation,
   type DueItem,
+  type PurchaseBalance,
   createCardPayment,
   maxPayment,
+  nextPaymentDate,
   paymentPreview,
   validatePaymentDate,
   type CardPayment,
+  type CardStatement,
   type PaymentPreview,
   cardFeesDue,
   firstDueDateFor,
@@ -28,15 +36,21 @@ import {
   settleOffer,
   type CardFee,
   type Installment,
+  type StatementAdjustment,
+  uncountedRows,
   type Transaction,
 } from '@finanzas/domain';
 import {
   addMonthsISO,
   endOfMonthISO,
+  formatDueDate,
   formatMonthLong,
   monthName,
   todayISO,
   type ActionResult,
+  type AdjustmentFigures,
+  type AdjustmentInput,
+  type AdjustmentPreviewResult,
   type CardInput,
   type CardPaymentInput,
   type CardPaymentPreview,
@@ -44,7 +58,11 @@ import {
   type CardPaymentPreviewResult,
   type CardPaymentShortcuts,
   CARD_CHANGED,
+  type CardStatementView,
   type CardView,
+  type CutChangePreviewResult,
+  type CutStatementView,
+  type MovedFeeView,
   type FeeImpact,
   type PayFeeInput,
   type PayInstallmentInput,
@@ -58,17 +76,34 @@ import {
   type SettleInput,
 } from '@finanzas/ui';
 import { LegacyLockedError } from '@/data/idb-ledger-store';
+import { cardOnDay } from './card-on-day';
 import { latestFeeMonths } from './card-payment-id';
-import { INT64_MAX, MAX_CARD_ID, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_TEXT } from './limits';
-import { AppError, CURRENCY, assertTextLength, isoDay, notFound, parseDay, parseMoney, toMessage, writeAction, type ServiceContext } from './support';
+import { CUT_CHANGE_WITH_PAYMENTS } from './cut-change-switch';
+import { paymentLines } from './card-payment-lines';
+import { INT64_MAX, MAX_CARD_ID, adjustmentFits, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_TEXT } from './limits';
+import { AppError, CURRENCY, assertTextLength, isExpected, isoDay, notFound, parseDay, parseMoney, toMessage, writeAction, type ServiceContext } from './support';
 
-/** Categoría de los gastos que no son capital: intereses y cuotas de manejo. */
+/** Categoría de los gastos que no son capital: intereses, comisiones y cuotas de manejo. */
 const INTEREST_CATEGORY = 'Intereses y manejo';
 const TOO_BIG = 'El monto es demasiado grande.';
 const BEGINNING = new Date(Date.UTC(2000, 0, 1));
 
 /** Lo que una compra toma de su tarjeta. */
-type CardTerms = Pick<CardView, 'id' | 'dueDay' | 'cutDay' | 'monthlyRatePpm'>;
+type CardTerms = Pick<CardView, 'id' | 'dueDay' | 'cutDay' | 'cutHistory' | 'monthlyRatePpm'>;
+
+/** La regla de corte de una tarjeta vista desde la pantalla: con historial, la misma que usan sus cuotas. */
+function cutOfTerms(card: Pick<CardView, 'dueDay' | 'cutDay' | 'cutHistory'>): CutInput | undefined {
+  if (card.cutDay === null) return undefined;
+  const history = card.cutHistory ?? [];
+  if (history.length === 0) return card.cutDay;
+  return cutSchedule(card.cutDay, history.map((h) => ({ until: parseDay(h.until), cutDay: h.cutDay })), card.dueDay);
+}
+
+/** El historial del corte para la pantalla; nada si nunca cambió con pagos. */
+function cutHistoryView(card: CreditCard): Pick<CardView, 'cutHistory'> {
+  const history = card.cutHistory ?? [];
+  return history.length === 0 ? {} : { cutHistory: history.map((h) => ({ until: isoDay(h.until), cutDay: h.cutDay })) };
+}
 
 /** Lo ya pactado en una compra: editarla no lo cambia por lo que hoy diga la tarjeta. */
 type AgreedTerms = Pick<PurchaseView, 'monthlyRatePpm' | 'purchaseDate' | 'firstDueDate' | 'dueDayAnchor'>;
@@ -82,13 +117,45 @@ const BAD_PAYMENT_ID = 'No pudimos registrar el pago. Cierra el formulario y áb
 const OTHER_VALUES = 'Ya registraste un pago con otros valores. Cierra el formulario y revisa el historial de la tarjeta.';
 const NOTHING_TO_UNDO = 'Esta tarjeta no tiene pagos para deshacer.';
 const CUT_LOCKED = 'Esta tarjeta ya tiene pagos con el pago único. Para cambiar el día de corte, primero deshazlos con «Deshacer último pago de la tarjeta».';
+const CUT_REMOVAL_LOCKED = 'Esta tarjeta ya tiene pagos con el pago único. Para quitar el día de corte, primero deshazlos con «Deshacer último pago de la tarjeta».';
+/** El corte nuevo descuadraría este pago (y los que siguen): hay que deshacerlos antes. */
+const cutBreaksPayment = (payment: CardPayment, today: string): string =>
+  `Con el corte nuevo, el pago del ${formatDueDate(isoDay(payment.paidOn), today)} ya no cuadra. Para cambiarlo, primero deshaz los pagos hasta ese con «Deshacer último pago de la tarjeta».`;
 /** El id del pago lo crea el cliente; con él, `pt-<id>-<nn>` siempre cabe en un id válido de movimiento. */
 const PAYMENT_ID = new RegExp(`^[A-Za-z0-9_-]{1,${MAX_CARD_ID}}$`);
-const LOCKED_PURCHASE = 'Esta compra ya tiene cuotas pagadas: solo puedes cambiar la descripción y la categoría.';
+const LOCKED_PURCHASE = 'Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría.';
+/** Los pagos por compra del sistema anterior no saben de las cuotas que salen del extracto. */
+const ADJUSTED_LEGACY = 'Esta compra está cuadrada con el extracto: sus pagos van con «Pagar tarjeta».';
+const ADJUST_CHANGED = 'La tarjeta cambió mientras cuadrabas la compra. Revisa y vuelve a intentarlo.';
 
-/** ¿Algún pago de tarjeta reparte plata a esta compra? */
-const touchesPurchase = (payments: readonly CardPayment[], purchaseId: string): boolean =>
-  payments.some((p) => p.allocations.some((a) => a.kind !== 'FEE' && a.purchaseId === purchaseId));
+/** ¿El pago le repartió plata a las cuotas de la compra? La comisión no cuenta: sigue su propia regla al cuadrar. */
+const touchesInstallments = (payment: CardPayment, purchaseId: string): boolean =>
+  payment.allocations.some((a) => (a.kind === 'INSTALLMENT' || a.kind === 'EXTRA') && a.purchaseId === purchaseId);
+
+/** El primer pago posterior al ajuste de la compra que le tocó las cuotas; null si no hay (o si no está cuadrada). */
+const touchedSinceAdjustment = (purchase: CardPurchase, payments: readonly CardPayment[]): CardPayment | null => {
+  const adjustment = purchase.adjustment;
+  return (adjustment && payments.find((p) => p.seq > adjustment.afterSeq && touchesInstallments(p, purchase.id))) || null;
+};
+
+/**
+ * Por qué no se puede volver a cuadrar ni quitar el ajuste: esos pagos se repartieron con las cuotas del ajuste, y otro
+ * plan no los entendería. Todo pago hasta `afterSeq` que toca la compra se hizo con el plan original. null si se puede.
+ */
+function adjustmentLock(purchase: CardPurchase, payments: readonly CardPayment[], today: string, action: string): string | null {
+  const touched = touchedSinceAdjustment(purchase, payments);
+  if (!touched) return null;
+  const when = formatDueDate(isoDay(touched.paidOn), today);
+  return `Después de cuadrarla, esta compra recibió pagos de la tarjeta (el primero, el ${when}). Para ${action}, primero deshaz esos pagos con «Deshacer último pago de la tarjeta».`;
+}
+
+/** Las compras a las que algún pago de tarjeta les reparte plata. */
+const purchasesWithPayments = (payments: readonly CardPayment[]): Set<string> =>
+  new Set(payments.flatMap((p) => p.allocations.flatMap((a) => (a.kind === 'FEE' ? [] : [a.purchaseId]))));
+
+/** Con pagos, cerrada o cuadrada con el extracto, una compra solo cambia de descripción y categoría. */
+const isLocked = (p: CardPurchase, withPayments: ReadonlySet<string>): boolean =>
+  p.paidInstallments > 0 || p.isClosed || p.adjustment !== undefined || withPayments.has(p.id);
 
 const lastSeqOf = (payments: readonly CardPayment[]): number => payments.reduce((max, p) => Math.max(max, p.seq), 0);
 
@@ -100,6 +167,8 @@ function parseCardDate(raw: string): Date {
   return date;
 }
 
+const parseCommission = (raw: string): Money => parseMoney(raw, 'La comisión');
+
 /** Arma la compra validando textos, fechas y que todas sus cifras quepan en lo que se guarda. */
 function buildPurchase(id: string, input: PurchaseInput, card: CardTerms, existing?: AgreedTerms): CardPurchase {
   assertTextLength('description', input.description);
@@ -107,13 +176,14 @@ function buildPurchase(id: string, input: PurchaseInput, card: CardTerms, existi
   const purchaseDate = parseCardDate(input.purchaseDate);
   const firstDueDate = parseCardDate(input.firstDueDate);
   const sameDates = existing && existing.purchaseDate === isoDay(purchaseDate) && existing.firstDueDate === isoDay(firstDueDate);
-  const isSuggested = firstDueDateFor(purchaseDate, card.dueDay, card.cutDay ?? undefined).getTime() === firstDueDate.getTime();
+  const isSuggested = firstDueDateFor(purchaseDate, card.dueDay, cutOfTerms(card)).getTime() === firstDueDate.getTime();
   const purchase = CardPurchase.create({
     id,
     cardId: input.cardId,
     description: input.description,
     category: input.category,
     amount: parseMoney(input.amount),
+    commission: input.commission === undefined ? undefined : parseCommission(input.commission),
     installments: input.installments,
     purchaseDate,
     firstDueDate,
@@ -121,7 +191,7 @@ function buildPurchase(id: string, input: PurchaseInput, card: CardTerms, existi
     paidInstallments: input.paidInstallments ?? 0,
     dueDayAnchor: sameDates ? (existing.dueDayAnchor ?? undefined) : isSuggested ? card.dueDay : undefined,
   });
-  if (planSummary(buildInstallmentPlan(purchase)).totalToPay.amount > INT64_MAX) throw new AppError(TOO_BIG);
+  if (planSummary(buildInstallmentPlan(purchase)).totalToPay.amount + purchase.commission.amount > INT64_MAX) throw new AppError(TOO_BIG);
   return purchase;
 }
 
@@ -134,13 +204,16 @@ export function previewPurchase(card: CardTerms, input: PurchaseInput, agreed?: 
   try {
     const purchase = buildPurchase('vista-previa', input, card, agreed);
     const pending = buildInstallmentPlan(purchase).slice(purchase.paidInstallments);
-    const sum = (pick: (i: Installment) => Money) => Money.sum(pending.map(pick), CURRENCY).amount.toString();
+    const sum = (pick: (i: Installment) => Money) => Money.sum(pending.map(pick), CURRENCY);
+    const commission = commissionOwed(purchase, []);
     const preview: PurchasePreview = {
       totalCount: purchase.installments,
       remainingCount: pending.length,
       installments: pending.map(toInstallmentView),
-      totalInterest: sum((i) => i.interest),
-      totalToPay: sum((i) => i.total),
+      totalInterest: sum((i) => i.interest).amount.toString(),
+      commission: commission.amount.toString(),
+      settledCommission: purchase.commission.subtract(commission).amount.toString(),
+      totalToPay: sum((i) => i.total).add(commission).amount.toString(),
     };
     return { ok: true, preview };
   } catch (e) {
@@ -184,45 +257,73 @@ function byName(a: CreditCard, b: CreditCard): number {
   return a.name.localeCompare(b.name, 'es');
 }
 
+/** ¿Queda algo por pagar de la compra: capital, comisión o interés ya fijado? */
+const stillOwes = (p: PurchaseView): boolean => p.next !== null || p.commissionOwed !== '0' || p.interestOwed !== '0';
+
 /** Primero lo que aún se debe, por la próxima fecha; después lo ya terminado. */
 function byPendingFirst(a: PurchaseView, b: PurchaseView): number {
-  if (!!a.next !== !!b.next) return a.next ? -1 : 1;
+  if (stillOwes(a) !== stillOwes(b)) return stillOwes(a) ? -1 : 1;
   return (a.next?.dueDate ?? a.firstDueDate).localeCompare(b.next?.dueDate ?? b.firstDueDate);
 }
 
-const isOpen = (p: CardPurchase): boolean => !p.isClosed && p.paidInstallments < p.installments;
+/** Interés ya facturado que falta de una compra y, de ese, el que ya venció. */
+interface BilledInterest {
+  total: bigint;
+  overdue: bigint;
+}
+const NO_INTEREST: BilledInterest = { total: 0n, overdue: 0n };
 
-/**
- * Vista de una compra. Sin pagos únicos en la tarjeta, la cuota sale del plan como siempre; con pagos únicos,
- * del estado calculado con esos pagos (parciales y de más) al día de hoy.
- */
-function toPurchaseView(p: CardPurchase, card: CreditCard, payments: readonly CardPayment[], today: Date): PurchaseView {
-  if (payments.length === 0 || p.isClosed) {
-    const next = isOpen(p) ? buildInstallmentPlan(p)[p.paidInstallments]! : null;
-    return { ...purchaseFields(p), paidCount: p.paidInstallments, installmentCount: p.installments, next: next && toInstallmentView(next) };
+/** El interés facturado de cada compra, por su id. Recorre lo debido una sola vez para toda la tarjeta. */
+function billedInterest(due: readonly DueItem[]): Map<string, BilledInterest> {
+  const byPurchase = new Map<string, BilledInterest>();
+  for (const i of due) {
+    if (i.kind !== 'INTEREST' || !i.purchaseId) continue;
+    const { total, overdue } = byPurchase.get(i.purchaseId) ?? NO_INTEREST;
+    byPurchase.set(i.purchaseId, { total: total + i.amount.amount, overdue: i.overdue ? overdue + i.amount.amount : overdue });
   }
-  const schedule = purchaseSchedule(p, payments, card.cutDay, today);
-  const row = schedule.find((r) => r.remaining.isPositive());
-  const next: InstallmentView | null = row
-    ? {
-        number: row.number,
-        dueDate: isoDay(row.dueDate),
-        capital: row.capitalDue.subtract(row.capitalPaid).amount.toString(),
-        interest: row.interestDue.subtract(row.interestPaid).amount.toString(),
-        total: row.remaining.amount.toString(),
-      }
-    : null;
-  const paidCount = schedule.filter((r) => !r.remaining.isPositive()).length;
-  return { ...purchaseFields(p), paidCount, installmentCount: schedule.length, next };
+  return byPurchase;
 }
 
-function purchaseFields(p: CardPurchase): Omit<PurchaseView, 'next' | 'paidCount' | 'installmentCount'> {
+/**
+ * Vista de una compra según el estado de la tarjeta hoy (`snapshot`); una cerrada ya no está en él.
+ * La próxima cuota es la primera con capital por pagar, y las anteriores a ella cuentan como pagadas: el interés
+ * que aún puedan deber se cobra aparte, en el extracto.
+ */
+function toPurchaseView(p: CardPurchase, balance: PurchaseBalance | undefined, billed: BilledInterest, locked: boolean, adjustmentLock: string | null = null): PurchaseView {
+  if (!balance) {
+    return { ...purchaseFields(p), locked, adjustmentLock, paidCount: p.paidInstallments, installmentCount: p.installments, next: null, commissionOwed: '0', interestOwed: '0', interestOverdue: '0' };
+  }
+  // En una compra cuadrada, una cuota del extracto solo de intereses no se cuenta, igual que en Inicio y la proyección.
+  const schedule = balance.schedule.slice(uncountedRows(p));
+  const index = schedule.findIndex((r) => r.capitalDue.greaterThan(r.capitalPaid));
+  const row = schedule[index];
+  return {
+    ...purchaseFields(p),
+    locked,
+    adjustmentLock,
+    paidCount: row ? index : schedule.length,
+    installmentCount: schedule.length,
+    next: row
+      ? {
+          number: index + 1,
+          dueDate: isoDay(row.dueDate),
+          capital: row.capitalDue.subtract(row.capitalPaid).amount.toString(),
+        }
+      : null,
+    commissionOwed: balance.commissionOwed.amount.toString(),
+    interestOwed: (billed.total + balance.unbilledInterest.amount).toString(),
+    interestOverdue: billed.overdue.toString(),
+  };
+}
+
+function purchaseFields(p: CardPurchase): Omit<PurchaseView, 'next' | 'locked' | 'adjustmentLock' | 'paidCount' | 'installmentCount' | 'commissionOwed' | 'interestOwed' | 'interestOverdue'> {
   return {
     id: p.id,
     cardId: p.cardId,
     description: p.description,
     category: p.category ?? null,
     amount: p.amount.amount.toString(),
+    commission: p.commission.amount.toString(),
     installments: p.installments,
     paidInstallments: p.paidInstallments,
     purchaseDate: isoDay(p.purchaseDate),
@@ -230,7 +331,21 @@ function purchaseFields(p: CardPurchase): Omit<PurchaseView, 'next' | 'paidCount
     monthlyRatePpm: p.monthlyRatePpm,
     closedOn: p.closedOn ? isoDay(p.closedOn) : null,
     dueDayAnchor: p.dueDayAnchor ?? null,
+    adjustedOn: p.adjustment ? isoDay(p.adjustment.madeOn) : null,
   };
+}
+
+/** Lo que una compra suma hoy al pago mínimo (lo debido a su nombre) y a la deuda (su capital pendiente). */
+function figuresOf(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], purchaseId: string, today: Date): AdjustmentFigures {
+  const { due, balances } = cardSnapshot(card, purchases, payments, today);
+  const minimum = Money.sum(due.filter((i) => i.purchaseId === purchaseId).map((i) => i.amount), CURRENCY);
+  const debt = balances.find((b) => b.purchase.id === purchaseId)?.pendingCapital ?? Money.zero(CURRENCY);
+  return { minimum: minimum.amount.toString(), debt: debt.amount.toString() };
+}
+
+/** Todo lo que puede llegar a cobrar una compra cuadrada debe caber en lo que se guarda. */
+function assertAdjustmentFits(purchase: CardPurchase): void {
+  if (!adjustmentFits(purchase)) throw new AppError(TOO_BIG);
 }
 
 /** Cuotas de manejo hasta `horizon` con lo que aún falta de cada una (lo pagado con pagos únicos se descuenta). */
@@ -258,25 +373,40 @@ function dueSoonAfter(due: readonly DueItem[], afterOverdue: bigint): CardPaymen
   return date ? { amount: left.toString(), dueDate: isoDay(date) } : null;
 }
 
+/** Todo lo que cada compra debe hoy: lo debido más lo que se puede pagar por adelantado (capital, interés ya fijado y comisión). */
+function owedByPurchase(due: readonly DueItem[], balances: readonly PurchaseBalance[]): Map<string, bigint> {
+  return new Map(
+    balances.map((b) => {
+      const parts = [...due.filter((i) => i.purchaseId === b.purchase.id).map((i) => i.amount), ...beyondDue(b)];
+      return [b.purchase.id, Money.sum(parts, CURRENCY).amount];
+    }),
+  );
+}
+
 /** Firma estable de un reparto: si cambia algo de lo que se mostró, cambia la firma. */
 function signatureOf(total: Money, paidOn: Date, allocations: readonly Allocation[]): string {
-  const parts = allocations.map((a) =>
-    a.kind === 'FEE'
-      ? `F:${a.month}:${a.amount.amount}`
-      : a.kind === 'EXTRA'
-        ? `E:${a.purchaseId}:${a.capital.amount}`
-        : `I:${a.purchaseId}:${a.number}:${a.interest.amount}:${a.capital.amount}`,
-  );
+  const parts = allocations.map((a) => {
+    if (a.kind === 'FEE') return `F:${a.month}:${a.amount.amount}`;
+    if (a.kind === 'COMMISSION') return `C:${a.purchaseId}:${a.amount.amount}`;
+    if (a.kind === 'EXTRA') return `E:${a.purchaseId}:${a.capital.amount}`;
+    return `I:${a.purchaseId}:${a.number}:${a.interest.amount}:${a.capital.amount}`;
+  });
   return [total.amount.toString(), isoDay(paidOn), ...parts].join('|');
 }
 
-/** La próxima fecha con algo por pagar y la suma de las cuotas que caen ese día. */
-function nextDue(purchases: readonly PurchaseView[]): CardView['next'] {
-  const pending = purchases.flatMap((p) => (p.next && BigInt(p.next.total) > 0n ? [p.next] : []));
-  if (pending.length === 0) return null;
-  const date = pending.reduce((min, i) => (i.dueDate < min ? i.dueDate : min), pending[0]!.dueDate);
-  const amount = pending.filter((i) => i.dueDate === date).reduce((sum, i) => sum + BigInt(i.total), 0n);
-  return { amount: amount.toString(), date };
+/** El extracto del dominio como lo pide la pantalla: fechas 'YYYY-MM-DD' y dinero como texto entero. */
+function toStatementView(s: CardStatement): CardStatementView {
+  return {
+    dueDate: isoDay(s.dueDate),
+    period: s.period && { from: isoDay(s.period.from), to: isoDay(s.period.to), closed: s.period.closed },
+    installments: s.installments.amount.toString(),
+    interest: s.interest.amount.toString(),
+    fees: s.fees.amount.toString(),
+    commissions: s.commissions.amount.toString(),
+    advance: s.advance.amount.toString(),
+    minimumPayment: s.minimumPayment.amount.toString(),
+    totalPayment: s.totalPayment.amount.toString(),
+  };
 }
 
 const agreedOf = (p: CardPurchase): AgreedTerms => ({
@@ -292,13 +422,35 @@ function previousMonth(month: string): string {
 }
 
 
+/** El próximo extracto que aún no ha cortado (corta hoy o después), visto el día siguiente a su corte, sin más pagos. */
+function nextStatementOf(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], today: Date): CutStatementView {
+  const on = addDaysUTC(card.cuts!.cutOnOrAfter(today), 1);
+  const s = cardStatement(card, purchases, payments, on, CURRENCY);
+  return { from: isoDay(s.period!.from), to: isoDay(s.period!.to), dueDate: isoDay(s.dueDate), minimumPayment: s.minimumPayment.amount.toString() };
+}
+
+/** Cuotas de manejo del próximo año que siguen existiendo pero cambian de fecha con el corte nuevo. */
+function movedFees(before: CreditCard, after: CreditCard, purchases: readonly CardPurchase[], today: Date): MovedFeeView[] {
+  const until = parseDay(addMonthsISO(isoDay(today), 12));
+  const next = new Map(cardFeesDue(after, purchases, today, until).map((f) => [f.month, isoDay(f.dueDate)]));
+  return cardFeesDue(before, purchases, today, until).flatMap((fee) => {
+    const to = next.get(fee.month);
+    const from = isoDay(fee.dueDate);
+    return to !== undefined && to !== from ? [{ month: fee.month, from, to }] : [];
+  });
+}
+
 /** Fin del mes siguiente: hasta ahí se listan las cuotas de manejo pendientes. */
 function feeHorizon(today: string): Date {
   return parseDay(endOfMonthISO(addMonthsISO(today, 1)));
 }
 
 export class CardService {
-  constructor(private readonly ctx: ServiceContext) {}
+  constructor(
+    private readonly ctx: ServiceContext,
+    /** Si se puede cambiar el corte de una tarjeta con pagos (ver `cut-change-switch.ts`). */
+    private readonly options: { cutChangeWithPayments: boolean } = { cutChangeWithPayments: CUT_CHANGE_WITH_PAYMENTS },
+  ) {}
 
   async list(): Promise<CardView[]> {
     const [cards, purchases, feeIds, payments] = await Promise.all([
@@ -314,16 +466,22 @@ export class CardService {
   }
 
   private toCardView(card: CreditCard, purchases: readonly CardPurchase[], payments: readonly CardPayment[], today: Date, horizon: Date, lastPaidFeeMonth: string | null): CardView {
-    const own = purchases.filter((p) => p.cardId === card.id);
-    const ownPayments = payments.filter((p) => p.cardId === card.id).sort((a, b) => a.seq - b.seq);
-    const views = own.map((p) => toPurchaseView(p, card, ownPayments, today)).sort(byPendingFirst);
+    const { purchases: own, payments: ownPayments, snapshot, statement } = cardOnDay(card, purchases, payments, today);
     const last = ownPayments[ownPayments.length - 1];
-    const overdue = cardDue(card, own, ownPayments, today).filter((i) => i.overdue);
+    const balances = new Map(snapshot.balances.map((b) => [b.purchase.id, b]));
+    const interest = billedInterest(snapshot.due);
+    const withPayments = purchasesWithPayments(ownPayments);
+    const todayText = isoDay(today);
+    const lockOf = (p: CardPurchase) => adjustmentLock(p, ownPayments, todayText, 'volver a cuadrarla o quitar el ajuste');
+    const views = own.map((p) => toPurchaseView(p, balances.get(p.id), interest.get(p.id) ?? NO_INTEREST, isLocked(p, withPayments), lockOf(p))).sort(byPendingFirst);
+    const overdue = snapshot.due.filter((i) => i.overdue);
+    const payable = statement.totalPayment.isPositive(); // El pago total del extracto es `maxPayment`.
     return {
       id: card.id,
       name: card.name,
       dueDay: card.dueDay,
       cutDay: card.cutDay ?? null,
+      ...cutHistoryView(card),
       paymentAccountId: card.paymentAccountId,
       feeKind: card.fee.kind,
       feeAmount: card.fee.kind === 'NONE' ? null : card.fee.amount.amount.toString(),
@@ -332,13 +490,14 @@ export class CardService {
       monthlyRatePpm: card.rate?.monthlyPpm ?? 0,
       chargesInterest: !!card.rate,
       debt: cardDebtWithPayments([card], own, payments, CURRENCY).amount.toString(),
-      next: nextDue(views),
       purchases: views,
       pendingFees: feesStillOwed(card, purchases, ownPayments, horizon),
       lastPaidFeeMonth,
       overdue: Money.sum(overdue.map((i) => i.amount), CURRENCY).amount.toString(),
       lastCardPayment: last ? { id: last.id, total: last.total.amount.toString(), paidOn: isoDay(last.paidOn) } : null,
-      payable: maxPayment(card, own, ownPayments, today, CURRENCY).isPositive(),
+      payable,
+      statement: payable ? toStatementView(statement) : null,
+      nextDueDate: isoDay(nextPaymentDate(today, card.dueDay)),
     };
   }
 
@@ -358,10 +517,10 @@ export class CardService {
     }
   }
 
-  suggestFirstDueDate(card: Pick<CardView, 'dueDay' | 'cutDay'>, purchaseDate: string): string | null {
+  suggestFirstDueDate(card: Pick<CardView, 'dueDay' | 'cutDay' | 'cutHistory'>, purchaseDate: string): string | null {
     if (!purchaseDate) return null;
     try {
-      return isoDay(firstDueDateFor(parseDay(purchaseDate), card.dueDay, card.cutDay ?? undefined));
+      return isoDay(firstDueDateFor(parseDay(purchaseDate), card.dueDay, cutOfTerms(card)));
     } catch {
       return null;
     }
@@ -383,6 +542,59 @@ export class CardService {
     }
     const purchases = await this.ctx.purchases.findByCard(cardId);
     return this.compareFees(existing, purchases, after, purchases);
+  }
+
+  /**
+   * Antes de cambiar el día de corte de una tarjeta con pagos: el próximo extracto con el corte de hoy y con el nuevo,
+   * cuánto cambia su pago mínimo y qué cuotas de manejo se mueven. `preview` null si el corte no cambia o no hay pagos.
+   * Si el cambio no se puede guardar, devuelve el mismo mensaje que daría guardar.
+   */
+  async cutChangePreview(cardId: string, input: CardInput): Promise<CutChangePreviewResult> {
+    try {
+      const existing = await this.requireCard(cardId);
+      const edited = this.buildCard(cardId, input, existing.feeStartMonth, existing.feesSettledThrough);
+      if (!this.options.cutChangeWithPayments || edited.cutDay === existing.cutDay || (await this.ctx.cardPayments.countByCard(cardId)) === 0) return { ok: true, preview: null };
+      const after = await this.withCutHistory(existing, edited);
+      const before = CreditCard.create({ ...after.toProps(), cutDay: existing.cutDay, cutHistory: existing.cutHistory });
+      const [purchases, payments] = await Promise.all([this.ctx.purchases.findByCard(cardId), this.ctx.cardPayments.findByCard(cardId)]);
+      const today = this.today();
+      const old = nextStatementOf(before, purchases, payments, today);
+      const next = nextStatementOf(after, purchases, payments, today);
+      return {
+        ok: true,
+        preview: {
+          before: old,
+          after: next,
+          minimumChange: (BigInt(next.minimumPayment) - BigInt(old.minimumPayment)).toString(),
+          movedFees: movedFees(before, after, purchases, today),
+          feeImpact: this.compareFees(before, purchases, after, purchases, true),
+        },
+      };
+    } catch (e) {
+      if (isExpected(e)) return { ok: false, error: toMessage(e) };
+      throw e;
+    }
+  }
+
+  /**
+   * La tarjeta editada con su historial de corte. Con pagos, un corte distinto rige desde hoy (lo ya cortado conserva
+   * el viejo) y solo si todos los pagos siguen cuadrando; quitarle o ponerle el corte no se puede.
+   */
+  private async withCutHistory(existing: CreditCard, edited: CreditCard): Promise<CreditCard> {
+    const keep = (): CreditCard => CreditCard.create({ ...edited.toProps(), cutHistory: edited.cutDay === undefined ? [] : existing.cutHistory });
+    if (edited.cutDay === existing.cutDay) return keep();
+    const payments = await this.ctx.cardPayments.findByCard(existing.id);
+    // Sin pagos no hay nada que proteger: el corte nuevo rige para todo, también lo de antes.
+    if (payments.length === 0) return CreditCard.create({ ...edited.toProps(), cutHistory: [] });
+    // Apagado: como antes, el corte de una tarjeta con pagos no se cambia (pero su historial se conserva).
+    if (!this.options.cutChangeWithPayments) throw new AppError(CUT_LOCKED);
+    if (edited.cutDay === undefined) throw new AppError(CUT_REMOVAL_LOCKED);
+    if (existing.cutDay === undefined) throw new AppError(CUT_LOCKED);
+    const today = this.today();
+    const changed = CreditCard.create({ ...edited.toProps(), cutDay: existing.cutDay, cutHistory: existing.cutHistory }).withCutDay(edited.cutDay, today);
+    const breaking = firstBreakingPayment(changed, await this.ctx.purchases.findByCard(existing.id), payments, today);
+    if (breaking) throw new AppError(cutBreaksPayment(breaking, isoDay(today)));
+    return changed;
   }
 
   /** Qué cuotas de manejo sin pagar se perderían al borrar esta compra. */
@@ -410,19 +622,31 @@ export class CardService {
     return this.compareFees(card, all, card, after);
   }
 
-  private compareFees(before: CreditCard, beforePurchases: readonly CardPurchase[], after: CreditCard, afterPurchases: readonly CardPurchase[]): FeeImpact {
+  /**
+   * Qué cuotas de manejo se pierden, cambian, se mueven o aparecen hasta el horizonte. `sameMonths`: en el cambio de
+   * corte con pagos (`withCutHistory`) un mes que cruza el horizonte solo cambió de fecha, así que se compara hasta el
+   * último mes que alcanzan las dos listas. Con manejo fijo eso es exacto; con manejo por movimiento, un mes que quede
+   * sin compras justo en el borde podría no avisarse.
+   */
+  private compareFees(before: CreditCard, beforePurchases: readonly CardPurchase[], after: CreditCard, afterPurchases: readonly CardPurchase[], sameMonths = false): FeeImpact {
     const horizon = feeHorizon(todayISO(this.ctx.now()));
     const next = new Map(cardFeesDue(after, afterPurchases, BEGINNING, horizon).map((f) => [f.month, { amount: f.amount.amount, dueDate: isoDay(f.dueDate) }]));
     const cutChanged = before.cutDay !== after.cutDay;
+    const previous = cardFeesDue(before, beforePurchases, BEGINNING, horizon);
+    // Se compara solo hasta el último mes que ambas listas alcanzan.
+    const reach = (months: Iterable<string>) => [...months].reduce((last, m) => (m > last ? m : last), '');
+    const lastAfter = sameMonths ? reach(next.keys()) : '9999-12';
+    const lastBefore = sameMonths ? reach(previous.map((f) => f.month)) : '9999-12';
     let lostCount = 0;
     let lostAmount = 0n;
     let changedCount = 0;
     let movedCount = 0;
     const seen = new Set<string>();
-    for (const fee of cardFeesDue(before, beforePurchases, BEGINNING, horizon)) {
+    for (const fee of previous) {
       seen.add(fee.month);
       const upcoming = next.get(fee.month);
       if (upcoming === undefined) {
+        if (fee.month > lastAfter) continue;
         lostCount += 1;
         lostAmount += fee.amount.amount;
       } else if (upcoming.amount !== fee.amount.amount) changedCount += 1;
@@ -433,7 +657,7 @@ export class CardService {
     let newCount = 0;
     let newAmount = 0n;
     for (const [month, upcoming] of next) {
-      if (seen.has(month)) continue;
+      if (seen.has(month) || month > lastBefore) continue;
       newCount += 1;
       newAmount += upcoming.amount;
     }
@@ -446,16 +670,16 @@ export class CardService {
   }
 
   /** El mes de facturación abierto hoy: el calendario sin corte; con corte, el ciclo que aún no ha cerrado. */
-  private currentMonth(cutDay?: number): string {
+  private currentMonth(cutDay?: CutInput): string {
     return billingMonthOf(parseDay(todayISO(this.ctx.now())), cutDay);
   }
 
   /** Una compra nueva en un mes ya cerrado no genera manejo (solo aplica si cobra por movimiento y ese mes no tenía compras). */
   private latePurchaseNotice(card: CreditCard, others: readonly CardPurchase[], purchase: CardPurchase): string | undefined {
     if (card.fee.kind !== 'ON_MOVEMENT' || card.feesSettledThrough === undefined) return undefined;
-    const month = billingMonthOf(purchase.purchaseDate, card.cutDay);
+    const month = billingMonthOf(purchase.purchaseDate, card.cuts);
     if (month > card.feesSettledThrough || month < card.feeStartMonth) return undefined;
-    return others.some((p) => billingMonthOf(p.purchaseDate, card.cutDay) === month) ? undefined : LATE_PURCHASE;
+    return others.some((p) => billingMonthOf(p.purchaseDate, card.cuts) === month) ? undefined : LATE_PURCHASE;
   }
 
   createCard(input: CardInput): Promise<ActionResult> {
@@ -471,10 +695,9 @@ export class CardService {
   updateCard(id: string, input: CardInput): Promise<ActionResult> {
     return writeAction(this.ctx, async () => {
       const existing = await this.requireCard(id);
-      const feeStart = nextFeeStart(existing, feeOf(input), this.currentMonth(input.cutDay));
-      const card = this.buildCard(id, input, feeStart, existing.feesSettledThrough);
-      // El corte fija el interés de cada cuota: cambiarlo descuadraría lo ya repartido en los pagos únicos.
-      if (card.cutDay !== existing.cutDay && (await this.ctx.cardPayments.countByCard(id)) > 0) throw new AppError(CUT_LOCKED);
+      // El corte fija el interés de cada cuota: con pagos, el nuevo rige desde hoy y lo ya cortado conserva el viejo.
+      const draft = await this.withCutHistory(existing, this.buildCard(id, input, existing.feeStartMonth, existing.feesSettledThrough));
+      const card = CreditCard.create({ ...draft.toProps(), feeStartMonth: nextFeeStart(existing, feeOf(input), this.currentMonth(draft.cuts)) });
       await this.assertAccount(input.paymentAccountId);
       await this.ctx.cards.save(card);
     });
@@ -506,8 +729,7 @@ export class CardService {
     return writeAction(this.ctx, async () => {
       const existing = await this.requirePurchase(id);
       if (input.cardId !== existing.cardId) throw new AppError('Una compra no se puede pasar a otra tarjeta.');
-      const paid = existing.paidInstallments > 0 || existing.isClosed || touchesPurchase(await this.ctx.cardPayments.findByCard(existing.cardId), id);
-      if (paid) {
+      if (isLocked(existing, purchasesWithPayments(await this.ctx.cardPayments.findByCard(existing.cardId)))) {
         this.assertLockedFieldsUnchanged(existing, input);
         assertTextLength('description', input.description);
         assertTextLength('category', input.category);
@@ -515,10 +737,12 @@ export class CardService {
         return;
       }
       const card = await this.requireCard(existing.cardId);
-      const purchase = buildPurchase(id, input, this.termsOf(card), agreedOf(existing));
+      // Sin comisión en la petición se conserva la actual; '0' la quita.
+      const commission = input.commission ?? existing.commission.amount.toString();
+      const purchase = buildPurchase(id, { ...input, commission }, this.termsOf(card), agreedOf(existing));
       const others = (await this.ctx.purchases.findByCard(card.id)).filter((p) => p.id !== id);
       await this.ctx.purchases.save(purchase);
-      return billingMonthOf(purchase.purchaseDate, card.cutDay) === billingMonthOf(existing.purchaseDate, card.cutDay) ? undefined : this.latePurchaseNotice(card, others, purchase);
+      return billingMonthOf(purchase.purchaseDate, card.cuts) === billingMonthOf(existing.purchaseDate, card.cuts) ? undefined : this.latePurchaseNotice(card, others, purchase);
     });
   }
 
@@ -534,8 +758,10 @@ export class CardService {
   payInstallment(purchaseId: string, input: PayInstallmentInput): Promise<ActionResult> {
     return writeAction(this.ctx, async () => {
       const purchase = await this.requirePurchase(purchaseId);
+      if (purchase.adjustment) throw new AppError(ADJUSTED_LEGACY);
       await this.assertLegacyAllowed(purchase.cardId);
       if (purchase.isClosed) throw new AppError('Esta compra ya está liquidada.');
+      await this.assertNoCommissionOwed(purchase);
       if (purchase.paidInstallments >= purchase.installments) {
         if (input.installment !== undefined && input.installment <= purchase.paidInstallments) return;
         throw new AppError('Esta compra ya está pagada.');
@@ -566,6 +792,7 @@ export class CardService {
   undoLastPayment(purchaseId: string, input: { installment?: number } = {}): Promise<ActionResult> {
     return writeAction(this.ctx, async () => {
       const purchase = await this.requirePurchase(purchaseId);
+      if (purchase.adjustment) throw new AppError(ADJUSTED_LEGACY);
       await this.assertLegacyAllowed(purchase.cardId);
       if (purchase.isClosed) throw new AppError('Esta compra ya está liquidada, así que no se puede deshacer el pago.');
       if (input.installment !== undefined && input.installment !== purchase.paidInstallments) return; // Segundo toque.
@@ -579,8 +806,10 @@ export class CardService {
   settle(purchaseId: string, input: SettleInput): Promise<ActionResult> {
     return writeAction(this.ctx, async () => {
       const purchase = await this.requirePurchase(purchaseId);
+      if (purchase.adjustment) throw new AppError(ADJUSTED_LEGACY);
       await this.assertLegacyAllowed(purchase.cardId);
       if (purchase.isClosed) throw new AppError('Esta compra ya está liquidada.');
+      await this.assertNoCommissionOwed(purchase);
       if (purchase.paidInstallments >= purchase.installments) throw new AppError('Esta compra ya está pagada.');
       const paidOn = parseCardDate(input.paidOn);
       await this.assertAccount(input.fromAccountId);
@@ -650,43 +879,18 @@ export class CardService {
     try {
       const card = await this.requireCard(cardId);
       const [purchases, payments] = await this.cardState(card.id);
-      const { amount, paidOn, preview } = this.planPayment(card, purchases, payments, input);
+      const { amount, paidOn, preview, snapshot } = this.planPayment(card, purchases, payments, input);
       const names = new Map(purchases.map((p) => [p.id, p.description]));
-      const due = cardDue(card, purchases, payments, paidOn);
+      const { due, balances } = snapshot;
       const overdue = due.filter((i) => i.overdue).reduce((sum, i) => sum + i.amount.amount, 0n);
-      const pendingCapital = new Map(purchaseBalances(card, purchases, payments, paidOn).map((b) => [b.purchase.id, b.pendingCapital.amount]));
-      const firstExtra = preview.allocations.find((a) => a.kind === 'EXTRA');
-      // Mismo orden que sugiere el dominio para la plata de más: mayor tasa, luego la compra más antigua.
-      const targets = purchaseBalances(card, purchases, payments, paidOn)
-        .filter((b) => b.extraCapacity.isPositive())
-        .map((b) => b.purchase)
-        .sort((a, b) => b.monthlyRatePpm - a.monthlyRatePpm || a.purchaseDate.getTime() - b.purchaseDate.getTime() || a.id.localeCompare(b.id));
-      const outcomeView = (o: PaymentPreview['outcomes'][number]['SHORTEN']) => ({
-        remainingInstallments: o.remainingInstallments,
-        nextInstallment: o.nextInstallment.amount.toString(),
-        endDate: o.lastDueDate && isoDay(o.lastDueDate),
-      });
       const view: CardPaymentPreview = {
         total: amount.amount.toString(),
-        max: maxPayment(card, purchases, payments, paidOn, CURRENCY).amount.toString(),
+        max: maxPayment(card, purchases, payments, paidOn, CURRENCY, snapshot).amount.toString(),
         fees: preview.fees.map((f) => ({ month: f.month, amount: f.amount.amount.toString() })),
-        purchases: preview.purchases.map((p) => ({
-          purchaseId: p.purchaseId,
-          description: names.get(p.purchaseId) ?? '',
-          interest: p.interest.amount.toString(),
-          capital: p.capital.amount.toString(),
-          extraCapital: p.extraCapital.amount.toString(),
-          // Todo su capital pendiente queda cubierto: lo debido va antes que el capital, así que no queda nada.
-          paidOff: p.capital.amount + p.extraCapital.amount === pendingCapital.get(p.purchaseId),
-        })),
-        extraCapital: preview.extraCapital.amount.toString(),
-        needsMode: preview.extraCapital.isPositive(),
-        outcomes: preview.outcomes.map((o) => ({ purchaseId: o.purchaseId, SHORTEN: outcomeView(o.SHORTEN), LOWER: outcomeView(o.LOWER) })),
+        ...paymentLines(preview.purchases, owedByPurchase(due, balances), names),
         // Lo vencido se reparte antes que todo lo demás: lo que el pago no alcanza a cubrir sigue vencido.
         pending: (overdue > amount.amount ? overdue - amount.amount : 0n).toString(),
         dueSoon: dueSoonAfter(due, amount.amount > overdue ? amount.amount - overdue : 0n),
-        extraPurchaseId: firstExtra?.kind === 'EXTRA' ? firstExtra.purchaseId : null,
-        extraTargets: firstExtra ? targets.map((p) => ({ purchaseId: p.id, description: p.description })) : [],
         signature: signatureOf(amount, paidOn, preview.allocations),
       };
       return { ok: true, preview: view };
@@ -696,8 +900,8 @@ export class CardService {
   }
 
   /**
-   * Pago único a la tarjeta: reparte el valor (lo vencido, lo del periodo y la plata de más) y guarda el pago
-   * con sus movimientos en una sola escritura. Repetir el mismo `paymentId` no registra nada más.
+   * Pago único a la tarjeta: reparte el valor como el banco (lo vencido, lo del periodo, el pago siguiente y lo que baja
+   * las cuotas que siguen, con «bajar la cuota») y guarda el pago con sus movimientos en una sola escritura. Repetir el mismo `paymentId` no registra nada más.
    */
   payCard(cardId: string, input: CardPaymentInput): Promise<ActionResult> {
     return writeAction(this.ctx, async () => {
@@ -710,6 +914,7 @@ export class CardService {
           existing.cardId === card.id &&
           existing.total.amount.toString() === String(input.amount).trim() &&
           isoDay(existing.paidOn) === input.paidOn &&
+          existing.fromAccountId === input.fromAccountId &&
           (input.expected === undefined || input.expected === signatureOf(existing.total, existing.paidOn, existing.allocations));
         if (!same) throw new AppError(OTHER_VALUES);
         return;
@@ -731,7 +936,7 @@ export class CardService {
         paidOn,
         fromAccountId: input.fromAccountId,
         total: amount,
-        extraMode: input.mode,
+        ...(preview.extraMode ? { extraMode: preview.extraMode } : {}),
         allocations: preview.allocations,
         transactionIds: movements.map((t) => t.id),
       });
@@ -739,17 +944,17 @@ export class CardService {
     });
   }
 
-  /** Atajos del formulario al día del pago: «Lo de este mes» (lo vencido y lo del periodo) y «Todo» (el máximo). */
+  /** Atajos del formulario: el pago mínimo y el pago total del extracto al día del pago. */
   async paymentShortcuts(cardId: string, paidOnText: string): Promise<CardPaymentShortcuts> {
     try {
       const card = await this.requireCard(cardId);
       const [purchases, payments] = await this.cardState(card.id);
       const paidOn = parseCardDate(paidOnText);
       validatePaymentDate(paidOn, payments, parseDay(todayISO(this.ctx.now())));
-      const thisMonth = cardDue(card, purchases, payments, paidOn).reduce((sum, i) => sum + i.amount.amount, 0n);
-      return { ok: true, thisMonth: thisMonth.toString(), max: maxPayment(card, purchases, payments, paidOn, CURRENCY).amount.toString() };
+      const { minimumPayment, totalPayment } = cardStatement(card, purchases, payments, paidOn, CURRENCY);
+      return { ok: true, thisMonth: minimumPayment.amount.toString(), max: totalPayment.amount.toString() };
     } catch (e) {
-      return { ok: false, error: toMessage(e) };
+      return { ok: false, error: toMessage(e), ...(isExpected(e) ? {} : { retry: true }) };
     }
   }
 
@@ -761,8 +966,102 @@ export class CardService {
       const last = payments[payments.length - 1];
       if (input.paymentId !== undefined && input.paymentId !== last?.id) return; // Segundo toque.
       if (!last) throw new AppError(NOTHING_TO_UNDO);
-      if (!(await this.ctx.ledger.removeCardPaymentEvent(last))) throw new AppError(CARD_CHANGED);
+      const changes = this.afterSeqChanges(last, await this.ctx.purchases.findByCard(card.id));
+      if (!(await this.ctx.ledger.removeCardPaymentEvent(last, changes))) throw new AppError(CARD_CHANGED);
     });
+  }
+
+  /**
+   * Las compras cuadradas que ya contaban el pago que se deshace. Si les tocó las cuotas, no se puede: cambiaría la plata
+   * de una cuenta sin cambiar la deuda. Si no, su último pago al cuadrar baja con él, para que el próximo pago cuente.
+   */
+  private afterSeqChanges(last: CardPayment, purchases: readonly CardPurchase[]) {
+    const changes: { before: CardPurchase; after: CardPurchase }[] = [];
+    for (const p of purchases) {
+      const adjustment = p.adjustment;
+      if (!adjustment || adjustment.afterSeq < last.seq) continue;
+      if (touchesInstallments(last, p.id)) {
+        throw new AppError(`Este pago es anterior a cuadrar «${p.description}» con el extracto. Para deshacerlo, primero quita el ajuste de esa compra.`);
+      }
+      changes.push({ before: p, after: p.adjust({ ...adjustment, afterSeq: last.seq - 1 }) });
+    }
+    return changes;
+  }
+
+  /** Fecha límite del extracto que se cuadraría hoy: la próxima fecha de pago, con el mismo «hoy» que usa `adjustPurchase`. */
+  statementDueDate(dueDay: number): string {
+    return isoDay(nextPaymentDate(this.today(), dueDay));
+  }
+
+  /** Antes y después de cuadrar una compra con el extracto, al día de hoy. No escribe nada. */
+  async previewAdjustment(purchaseId: string, input: AdjustmentInput): Promise<AdjustmentPreviewResult> {
+    try {
+      const purchase = await this.requirePurchase(purchaseId);
+      const card = await this.requireCard(purchase.cardId);
+      const [purchases, payments] = await this.cardState(card.id);
+      const today = this.today();
+      const adjusted = this.adjustedPurchase(purchase, card, payments, input, today);
+      const after = purchases.map((p) => (p.id === purchase.id ? adjusted : p));
+      return {
+        ok: true,
+        preview: {
+          dueDate: isoDay(adjusted.adjustment!.dueDate),
+          before: figuresOf(card, purchases, payments, purchase.id, today),
+          after: figuresOf(card, after, payments, purchase.id, today),
+        },
+      };
+    } catch (e) {
+      return { ok: false, error: toMessage(e) };
+    }
+  }
+
+  /** Cuadra la compra con el extracto (o reemplaza el ajuste). No crea movimientos ni cambia saldos. */
+  adjustPurchase(purchaseId: string, input: AdjustmentInput): Promise<ActionResult> {
+    return writeAction(this.ctx, async () => {
+      const purchase = await this.requirePurchase(purchaseId);
+      const card = await this.requireCard(purchase.cardId);
+      const payments = await this.ctx.cardPayments.findByCard(card.id);
+      const adjusted = this.adjustedPurchase(purchase, card, payments, input, this.today());
+      if (!(await this.ctx.ledger.writeAdjustment(purchase, adjusted, lastSeqOf(payments)))) throw new AppError(ADJUST_CHANGED);
+    });
+  }
+
+  /** Quita el ajuste: la compra vuelve exactamente a como estaba. No se puede si un pago posterior tocó sus cuotas. */
+  removeAdjustment(purchaseId: string): Promise<ActionResult> {
+    return writeAction(this.ctx, async () => {
+      const purchase = await this.requirePurchase(purchaseId);
+      const adjustment = purchase.adjustment;
+      if (!adjustment) return; // Segundo toque.
+      const payments = await this.ctx.cardPayments.findByCard(purchase.cardId);
+      const locked = adjustmentLock(purchase, payments, todayISO(this.ctx.now()), 'quitar el ajuste');
+      if (locked) throw new AppError(locked);
+      if (!(await this.ctx.ledger.writeAdjustment(purchase, purchase.withoutAdjustment(), lastSeqOf(payments)))) throw new AppError(ADJUST_CHANGED);
+    });
+  }
+
+  /** La compra cuadrada con lo que se copió del extracto: fecha límite la próxima de pago y el último pago de la tarjeta. */
+  private adjustedPurchase(purchase: CardPurchase, card: CreditCard, payments: readonly CardPayment[], input: AdjustmentInput, today: Date): CardPurchase {
+    const locked = adjustmentLock(purchase, payments, isoDay(today), 'volver a cuadrarla');
+    if (locked) throw new AppError(locked);
+    const adjustment: StatementAdjustment = {
+      madeOn: today,
+      afterSeq: lastSeqOf(payments),
+      dueDate: nextPaymentDate(today, card.dueDay),
+      capital: parseMoney(input.capital, 'El capital'),
+      interest: parseMoney(input.interest, 'Los intereses'),
+      balance: parseMoney(input.balance, 'El saldo'),
+      remaining: input.remaining,
+      nextDueDate: parseCardDate(input.nextDueDate),
+      dueDayAnchor: card.dueDay,
+    };
+    const adjusted = purchase.adjust(adjustment);
+    assertAdjustmentFits(adjusted);
+    return adjusted;
+  }
+
+  /** Hoy, día calendario de Colombia. */
+  private today(): Date {
+    return parseDay(todayISO(this.ctx.now()));
   }
 
   private cardState(cardId: string): Promise<[CardPurchase[], CardPayment[]]> {
@@ -774,21 +1073,25 @@ export class CardService {
     const amount = parseMoney(input.amount);
     const paidOn = parseCardDate(input.paidOn);
     validatePaymentDate(paidOn, payments, parseDay(todayISO(this.ctx.now())));
-    const preview = paymentPreview(card, purchases, payments, paidOn, amount, { extraPurchaseId: input.extraPurchaseId });
-    return { amount, paidOn, preview };
+    const snapshot = cardSnapshot(card, purchases, payments, paidOn);
+    const preview = paymentPreview(card, purchases, payments, paidOn, amount, snapshot);
+    return { amount, paidOn, preview, snapshot };
   }
 
   /**
-   * Movimientos de un pago único: por cada compra, el capital (con su categoría) y el interés; luego cada
-   * cuota de manejo. Los de valor cero no se crean. Ids `pt-<pago>-<nn>` en ese orden.
+   * Movimientos de un pago único: por cada compra, todo su capital (lo debido, lo del pago siguiente y lo que baja sus
+   * cuotas, con su categoría), el interés y la comisión;
+   * luego cada cuota de manejo. Juntos suman exactamente el pago. Los de valor cero no se crean. Ids `pt-<pago>-<nn>` en ese orden.
    */
   private cardPaymentMovements(card: CreditCard, purchases: readonly CardPurchase[], preview: PaymentPreview, paymentId: string, accountId: string, date: Date): Transaction[] {
     const byId = new Map(purchases.map((p) => [p.id, p]));
     const parts: { amount: Money; description: string; category?: string }[] = [];
     for (const p of preview.purchases) {
       const purchase = byId.get(p.purchaseId)!;
-      parts.push({ amount: p.capital.add(p.extraCapital), description: fitDescription(purchase.description, ' (pago de tarjeta)'), category: purchase.category });
+      // Todo el capital de la compra en un movimiento: lo que se debía, lo del pago siguiente y lo que baja sus cuotas.
+      parts.push({ amount: p.capital.add(p.advanceCapital).add(p.extra), description: fitDescription(purchase.description, ' (pago de tarjeta)'), category: purchase.category });
       parts.push({ amount: p.interest, description: fitDescription(`Intereses ${purchase.description}`, ''), category: INTEREST_CATEGORY });
+      parts.push({ amount: p.commission, description: fitDescription(purchase.description, ' (comisión)'), category: INTEREST_CATEGORY });
     }
     for (const fee of preview.fees) {
       parts.push({ amount: fee.amount, description: fitDescription(`Manejo ${card.name}`, ` (${formatMonthLong(fee.month)})`), category: INTEREST_CATEGORY });
@@ -866,6 +1169,7 @@ export class CardService {
     const unchanged =
       input.cardId === existing.cardId &&
       sameAmount &&
+      (input.commission === undefined || parseCommission(input.commission).amount === existing.commission.amount) &&
       input.installments === existing.installments &&
       sameDates &&
       (input.paidInstallments === undefined || input.paidInstallments === existing.paidInstallments) &&
@@ -873,8 +1177,15 @@ export class CardService {
     if (!unchanged) throw new AppError(LOCKED_PURCHASE);
   }
 
+  /** El sistema anterior de pago no sabe repartir la comisión: si la compra aún la debe, se paga con el pago único de la tarjeta. */
+  private async assertNoCommissionOwed(purchase: CardPurchase): Promise<void> {
+    if (commissionOwed(purchase, await this.ctx.cardPayments.findByCard(purchase.cardId)).isPositive()) {
+      throw new AppError('Esta compra tiene comisión pendiente: págala con «Pagar tarjeta».');
+    }
+  }
+
   private termsOf(card: CreditCard): CardTerms {
-    return { id: card.id, dueDay: card.dueDay, cutDay: card.cutDay ?? null, monthlyRatePpm: card.rate?.monthlyPpm ?? 0 };
+    return { id: card.id, dueDay: card.dueDay, cutDay: card.cutDay ?? null, ...cutHistoryView(card), monthlyRatePpm: card.rate?.monthlyPpm ?? 0 };
   }
 
   private async requireCard(id: string): Promise<CreditCard> {

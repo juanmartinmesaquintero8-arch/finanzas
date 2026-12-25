@@ -38,6 +38,53 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Extracto: líneas que suman el pago mínimo, y los dos totales destacados bajo su propia línea. */
+.statement {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.statementDue {
+  font-weight: 700;
+}
+
+.statementList {
+  margin: 0;
+}
+
+/* Si la etiqueta y un valor muy largo no caben juntos, el valor baja entero a su propia línea. */
+.statementRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  column-gap: 12px;
+  padding: 4px 0;
+}
+
+.statementRow dd {
+  margin: 0 0 0 auto;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.statementTotal,
+.statementTotal dd {
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.statementRow:not(.statementTotal) + .statementTotal {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
 .rows {
   list-style: none;
   margin: 0;
@@ -83,6 +130,41 @@
   color: var(--muted);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * «cuota 1 de 8 · …» va en su propia línea, con mayúscula inicial como las demás. Si no cabe, lo que sigue baja entero.
+ * Cada parte reserva a su izquierda el espacio del separador; el de la primera columna queda recortado, así que el
+ * punto solo se ve entre dos partes de la misma línea.
+ */
+.installment {
+  --separator: 0.9em;
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: calc(-1 * var(--separator));
+  clip-path: inset(0 0 0 var(--separator));
+}
+
+.installment > span {
+  position: relative;
+  padding-left: var(--separator);
+}
+
+.installment > span:first-child::first-letter {
+  text-transform: uppercase;
+}
+
+.separator {
+  position: absolute;
+  left: 0;
+  width: var(--separator);
+  text-align: center;
+}
+
+/* Lo vencido se distingue por peso y por el color del texto, sin un color nuevo. */
+.late {
+  color: var(--text);
+  font-weight: 700;
 }
 
 .figure {
@@ -252,9 +334,26 @@
   gap: 8px;
 }
 
-/* Pagar tarjeta: atajos que llenan el monto, el desglose y la pregunta de la plata de más. */
+/* Pagar tarjeta: opciones que llenan el monto, y el desglose. */
 .shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding-top: 4px;
+}
+
+.shortcut:disabled {
+  color: var(--muted);
+  cursor: progress;
+}
+
+/* La cifra que aún no llega: guarda su ancho para que nada salte. */
+.reserved {
+  visibility: hidden;
+}
+
+.retry {
+  align-self: flex-start;
 }
 
 .shortcut {
@@ -267,6 +366,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+.reviewHead {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
 .reviewTitle {
   font-size: 1.15rem;
   font-weight: 800;
@@ -276,6 +382,7 @@
 }
 
 .splitRow {
+  text-wrap: pretty;
   padding: 10px 0;
   border-top: 1px solid var(--border);
   line-height: 1.45;
@@ -291,67 +398,55 @@
   overflow-wrap: anywhere;
 }
 
-.choices {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.question {
-  font-weight: 800;
-  line-height: 1.4;
-  padding-bottom: 2px;
-  font-variant-numeric: tabular-nums;
-}
-
-.choice {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  min-height: 48px;
-  padding: 12px 14px;
-  border: 1.5px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.choice:has(input:checked) {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-}
-
-.choiceInput {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  margin: 1px 0 0;
-  accent-color: var(--primary);
-}
-
-.choiceText {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.choiceTitle {
-  font-weight: 800;
-  cursor: pointer;
-}
-
-/* La etiqueta se estira sobre toda la opción: tocar la ayuda también la elige. */
-.choiceTitle::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-}
-
 .overdue {
   align-self: flex-start;
   margin-top: 6px;
   font-variant-numeric: tabular-nums;
+}
+
+/* Antes y después de cuadrar una compra: dos columnas de cifras que se comparan de un vistazo. */
+.compare {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.compare th,
+.compare td {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  text-align: right;
+}
+
+.compare tbody tr:last-child > * {
+  border-bottom: 1px solid var(--border);
+}
+
+.compare thead > tr > * {
+  border-top: 0;
+  padding-top: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.compare tbody th {
+  text-align: left;
+  font-weight: 600;
+}
+
+.compare td + td {
+  padding-left: 12px;
+  font-weight: 800;
+}
+
+/* Sin `gap`: la zona del texto existe siempre y, vacía, no debe ocupar espacio. */
+.reminder {
+  display: flex;
+  flex-direction: column;
+}
+
+.reminderText {
+  margin-top: 10px;
+  font-size: 0.9rem;
 }

@@ -1,0 +1,117 @@
+/* Avisos de pago en Inicio: una franja por tarjeta, baja, con los mismos tonos de los demás avisos de la app. */
+.alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  border-radius: var(--radius-sm);
+}
+
+.overdue {
+  background: var(--expense-soft);
+  color: var(--expense);
+}
+
+/* Ni urgente ni «todo bien»: un tono neutro para lo que no se pudo revisar. */
+.unchecked {
+  background: var(--neutral-soft);
+  color: var(--text);
+}
+
+.unchecked .pay {
+  border-color: currentColor;
+}
+
+.note {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.icon {
+  flex: none;
+}
+
+.info {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.3em;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.amount {
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pay {
+  flex: none;
+  min-height: 44px;
+  padding: 0 18px;
+}
+
+/* En los celulares más angostos, el monto cabe al lado de «Pago mínimo» y la franja no crece. */
+@media (max-width: 359px) {
+  .row {
+    gap: 8px;
+  }
+
+  .amount {
+    font-size: 0.8125rem;
+  }
+
+  .pay {
+    padding: 0 14px;
+  }
+}
+
+.more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.more svg {
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.more[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}

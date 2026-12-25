@@ -25,13 +25,14 @@ const card = (over: Partial<CardView> = {}): CardView => ({
   monthlyRatePpm: 0,
   chargesInterest: false,
   debt: '0',
-  next: null,
   purchases: [],
   pendingFees: [],
   lastPaidFeeMonth: null,
   overdue: '0',
   lastCardPayment: null,
-  payable: true,
+  payable: false,
+  nextDueDate: '2026-11-15',
+  statement: null,
   ...over,
 });
 
@@ -50,6 +51,7 @@ function api(over: Partial<CardsApi> = {}): CardsApi {
     cardChangeImpact: vi.fn().mockResolvedValue(NONE),
     purchaseRemovalImpact: vi.fn().mockResolvedValue(NONE),
     purchaseChangeImpact: vi.fn().mockResolvedValue(NONE),
+    previewAdjustment: vi.fn().mockResolvedValue({ ok: false, error: 'sin cálculo' }), adjustPurchase: ok(), removeAdjustment: ok(), statementDueDate: vi.fn(() => '2026-11-15'),
     checkRate: vi.fn(() => ({})),
     suggestFirstDueDate: vi.fn(() => '2026-12-15'),
     previewPurchase: vi.fn(),
@@ -144,7 +146,7 @@ describe('CardsScreen: tarjeta sin día de corte', () => {
     render(<CardsScreen cards={[card({ cutDay: null })]} accounts={accounts} today={TODAY} api={api()} />);
     expect(screen.getByText(NOTICE)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Agregar día de corte a Visa' }));
-    expect(screen.getByLabelText('Día de corte')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Día de corte')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Guardar cambios' })).toBeInTheDocument();
   });
 

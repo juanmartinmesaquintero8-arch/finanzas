@@ -52,6 +52,8 @@ export interface StoredCreditCard {
   dueDay: number;
   /** Día de corte del extracto; ausente o null en tarjetas anteriores a esta opción. */
   cutDay?: number | null;
+  /** Días de corte que ya no rigen, cada uno con su último día (`YYYY-MM-DD`); ausente si el corte nunca cambió con pagos. */
+  cutHistory?: { until: string; cutDay: number }[];
   paymentAccountId: string;
   feeKind: 'NONE' | 'FIXED_MONTHLY' | 'ON_MOVEMENT';
   feeAmount: string | null;
@@ -62,6 +64,20 @@ export interface StoredCreditCard {
   feeStartMonth: string;
   /** `YYYY-MM` */
   feesSettledThrough: string | null;
+}
+
+/** Ajuste con el extracto guardado dentro de la compra: montos como string de bigint, fechas ISO. */
+export interface StoredAdjustment {
+  madeOn: string;
+  afterSeq: number;
+  dueDate: string;
+  capital: string;
+  interest: string;
+  balance: string;
+  remaining: number;
+  nextDueDate: string;
+  /** Día de pago de la tarjeta al cuadrar; ausente en ajustes guardados antes de existir. */
+  dueDayAnchor?: number;
 }
 
 export interface StoredCardPurchase {
@@ -79,12 +95,17 @@ export interface StoredCardPurchase {
   closedOn: string | null;
   /** Día de pago de la tarjeta al crear la compra. Las filas anteriores a este campo no lo traen. */
   dueDayAnchor?: number | null;
+  /** Comisión de la compra (p. ej. avance) como texto de bigint; ausente o null = sin comisión. Las filas anteriores a este campo no lo traen. */
+  commission?: string | null;
+  /** Lo que dijo el extracto al cuadrar la compra; ausente si sus cuotas salen del monto original. La base no cambia de versión. */
+  adjustment?: StoredAdjustment | null;
 }
 
 /** Una parte de un pago de tarjeta, con los montos como string de bigint. */
 export type StoredAllocation =
   | { kind: 'INSTALLMENT'; purchaseId: string; number: number; interest: string; capital: string }
   | { kind: 'EXTRA'; purchaseId: string; capital: string }
+  | { kind: 'COMMISSION'; purchaseId: string; amount: string }
   | { kind: 'FEE'; month: string; amount: string };
 
 /** Pago a una tarjeta (evento) con su reparto. */

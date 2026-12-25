@@ -2,6 +2,7 @@ import { Money } from '../money/money';
 import { startOfDayUTC } from '../shared/date';
 import { assertDomain } from '../shared/domain-validation.error';
 import { MAX_MV_PPM } from './interest-rate';
+import { StatementAdjustment, validAdjustment } from './statement-adjustment';
 
 export const MAX_INSTALLMENTS = 72;
 
@@ -17,9 +18,13 @@ export interface CardPurchaseProps {
   /** Tasa mensual en ppm copiada al crear la compra (0 = sin interés). */
   monthlyRatePpm: number;
   paidInstallments: number;
+  /** Comisión cobrada en la compra (avance); de 0 hasta el monto. Por defecto 0. */
+  commission?: Money;
   closedOn?: Date;
   /** Día de pago de la tarjeta al crear la compra (1-31); mantiene el 29-31 aunque la primera fecha caiga en fin de mes corto. */
   dueDayAnchor?: number;
+  /** Lo que dijo el extracto del banco al cuadrar la compra; sin él, las cuotas salen del monto original. */
+  adjustment?: StatementAdjustment;
 }
 
 function assertValidDate(date: Date, message: string): void {
@@ -38,9 +43,11 @@ export class CardPurchase {
     readonly firstDueDate: Date,
     readonly monthlyRatePpm: number,
     readonly paidInstallments: number,
+    readonly commission: Money,
     readonly category?: string,
     readonly closedOn?: Date,
     readonly dueDayAnchor?: number,
+    readonly adjustment?: StatementAdjustment,
   ) {}
 
   static create(props: CardPurchaseProps): CardPurchase {
@@ -67,10 +74,18 @@ export class CardPurchase {
       Number.isInteger(props.paidInstallments) && props.paidInstallments >= 0 && props.paidInstallments <= props.installments,
       'Las cuotas pagadas deben ir de 0 al total de cuotas',
     );
+    const commission = props.commission ?? Money.zero(props.amount.currency);
+    assertDomain(!commission.isNegative(), 'La comisión no puede ser negativa');
+    assertDomain(!commission.greaterThan(props.amount), 'La comisión no puede ser mayor que el monto de la compra');
     let closedOn: Date | undefined;
     if (props.closedOn !== undefined) {
       assertValidDate(props.closedOn, 'La fecha de cierre no es válida');
       closedOn = startOfDayUTC(props.closedOn);
+    }
+    let adjustment: StatementAdjustment | undefined;
+    if (props.adjustment !== undefined) {
+      assertDomain(closedOn === undefined, 'Una compra liquidada no se puede cuadrar con el extracto');
+      adjustment = validAdjustment(props.adjustment, props.amount.currency);
     }
     return new CardPurchase(
       props.id,
@@ -82,9 +97,11 @@ export class CardPurchase {
       firstDueDate,
       props.monthlyRatePpm,
       props.paidInstallments,
+      commission,
       props.category?.trim() || undefined,
       closedOn,
       props.dueDayAnchor,
+      adjustment,
     );
   }
 
@@ -109,6 +126,17 @@ export class CardPurchase {
     return CardPurchase.create({ ...this.toProps(), paidInstallments: this.paidInstallments - 1 });
   }
 
+  /** Cuadra la compra con el extracto: reemplaza el ajuste anterior, si lo había. */
+  adjust(adjustment: StatementAdjustment): CardPurchase {
+    return CardPurchase.create({ ...this.toProps(), adjustment });
+  }
+
+  /** Quita el ajuste: la compra vuelve a sus cuotas originales. */
+  withoutAdjustment(): CardPurchase {
+    const { adjustment: _removed, ...props } = this.toProps();
+    return CardPurchase.create(props);
+  }
+
   close(on: Date): CardPurchase {
     assertDomain(!this.isClosed, 'La compra ya está cerrada');
     assertValidDate(on, 'La fecha de cierre no es válida');
@@ -128,8 +156,10 @@ export class CardPurchase {
       firstDueDate: this.firstDueDate,
       monthlyRatePpm: this.monthlyRatePpm,
       paidInstallments: this.paidInstallments,
+      commission: this.commission,
       closedOn: this.closedOn,
       dueDayAnchor: this.dueDayAnchor,
+      adjustment: this.adjustment,
     };
   }
 }

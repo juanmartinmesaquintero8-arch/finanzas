@@ -71,7 +71,7 @@ describe('tarjetas: crear, editar, borrar y límites', () => {
     const [card] = await s.cards.list();
     expect(card).toMatchObject({
       name: 'Visa Bancolombia', dueDay: 15, paymentAccountId: accountId, feeKind: 'FIXED_MONTHLY', feeAmount: '18000', rateBasis: 'EA', rateText: '26,82',
-      monthlyRatePpm: 19_997, chargesInterest: true, debt: '0', next: null, purchases: [],
+      monthlyRatePpm: 19_997, chargesInterest: true, debt: '0', purchases: [],
     });
     expect((await db.getAll('creditCards'))[0]!.feeStartMonth).toBe('2026-03');
   });
@@ -225,7 +225,7 @@ describe('compras: editar y borrar', () => {
     expect(await purchaseRow(p.id)).toMatchObject({ description: 'Otra', category: 'Casa', paidInstallments: 1 });
     expect(await s.cards.updatePurchase(p.id, purchaseInput(card.id, { amount: '1' }))).toEqual({
       ok: false,
-      error: 'Esta compra ya tiene cuotas pagadas: solo puedes cambiar la descripción y la categoría.',
+      error: 'Esta compra ya tiene pagos: solo puedes cambiar la descripción y la categoría.',
     });
     expect((await purchaseRow(p.id))!.amount).toBe('1200000');
   });
@@ -277,7 +277,10 @@ describe('payInstallment', () => {
     const p = await newPurchase(card.id);
     await s.cards.payInstallment(p.id, pay({ interest: '25000' }));
     expect((await db.get('transactions', `ci-${p.id}-1`))!.amount).toBe('25000');
-    expect((await s.cards.list())[0]!.purchases[0]!.next).toMatchObject({ number: 2, interest: '22000' });
+    expect((await s.cards.list())[0]!.purchases[0]!.next).toMatchObject({ number: 2, capital: '100000' });
+    // La cuota 2 sigue valiendo 100.000 + 22.000.
+    const next = (await s.summary.projection('2026-05-31')).commitments.find((c) => c.description === 'Nevera (cuota 2/12)');
+    expect(next!.amount.amount).toBe('122000');
   });
 
   it('rechaza un interés negativo o inválido', async () => {
@@ -468,13 +471,16 @@ describe('payFee', () => {
 });
 
 describe('vista de la lista', () => {
-  it('deuda total, próxima cuota sumando las que caen el mismo día, y compras ordenadas', async () => {
+  it('deuda total y cada compra con el capital de su próxima cuota', async () => {
     const card = await newCard();
     await newPurchase(card.id);
     await newPurchase(card.id, { description: 'Sofá', amount: '600000', installments: 6, withoutInterest: true });
     const [view] = await s.cards.list();
     expect(view!.debt).toBe('1800000');
-    expect(view!.next).toEqual({ amount: '224000', date: '2026-04-15' });
+    expect(view!.purchases.map((p) => [p.description, p.next?.number, p.next?.capital, p.next?.dueDate])).toEqual([
+      ['Nevera', 1, '100000', '2026-04-15'],
+      ['Sofá', 1, '100000', '2026-04-15'],
+    ]);
     expect((await s.cards.debtSummary())).toEqual({ hasCards: true, debt: '1800000' });
   });
 

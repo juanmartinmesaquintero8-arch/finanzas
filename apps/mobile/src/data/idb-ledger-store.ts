@@ -17,6 +17,7 @@ import {
   toIncome,
   toScheduled,
   toStoredAccount,
+  toStoredAdjustment,
   toStoredCardPayment,
   toStoredCardPurchase,
   toStoredCreditCard,
@@ -90,14 +91,35 @@ async function atomically(
   }
 }
 
-/** ¿Las compras guardadas son las mismas con las que se calculó el reparto (mismas, con las mismas cuotas pagadas y cierre)? */
+/** Comisión guardada de una compra; ausente o null (filas anteriores al campo) vale 0. */
+const storedCommission = (row: StoredCardPurchase): bigint => (row.commission ? BigInt(row.commission) : 0n);
+
+/** Ajuste guardado como texto comparable; '' sin ajuste. */
+const adjustmentKey = (a: StoredCardPurchase['adjustment']): string => (a ? JSON.stringify([a.madeOn, a.afterSeq, a.dueDate, a.capital, a.interest, a.balance, a.remaining, a.nextDueDate, a.dueDayAnchor ?? null]) : '');
+
+/** ¿La fila guardada sigue como la compra con que se calculó (mismas cuotas pagadas, comisión, cierre y ajuste)? */
+function sameRow(p: CardPurchase, row: StoredCardPurchase | undefined): boolean {
+  if (!row) return false;
+  return (
+    row.paidInstallments === p.paidInstallments &&
+    storedCommission(row) === p.commission.amount &&
+    !!row.closedOn === p.isClosed &&
+    (row.closedOn ? row.closedOn === p.closedOn?.toISOString() : true) &&
+    adjustmentKey(row.adjustment) === adjustmentKey(p.adjustment ? toStoredAdjustment(p.adjustment) : null)
+  );
+}
+
+/** ¿Las compras guardadas son las mismas con las que se calculó el reparto? */
 function samePurchases(expected: readonly CardPurchase[], rows: readonly StoredCardPurchase[]): boolean {
   if (expected.length !== rows.length) return false;
   const byId = new Map(rows.map((r) => [r.id, r]));
-  return expected.every((p) => {
-    const row = byId.get(p.id);
-    return !!row && row.paidInstallments === p.paidInstallments && !!row.closedOn === p.isClosed && (row.closedOn ? row.closedOn === p.closedOn?.toISOString() : true);
-  });
+  return expected.every((p) => sameRow(p, byId.get(p.id)));
+}
+
+/** Una compra antes y después de un cambio que se guarda junto con otro. */
+export interface PurchaseChange {
+  before: CardPurchase;
+  after: CardPurchase;
 }
 
 /**
@@ -152,7 +174,8 @@ export class IdbLedgerStore {
       track(
         Promise.all([purchases.get(before.id), hasCardPayments(tx, before.cardId)]).then(([row, locked]) => {
           if (locked) throw new LegacyLockedError();
-          if (!row || row.paidInstallments !== before.paidInstallments || !!row.closedOn !== before.isClosed) return;
+          // Incluye el ajuste: si la compra se cuadró entretanto, no se escribe encima.
+          if (!sameRow(before, row)) return;
           for (const t of put) track(transactions.put(toStoredTransaction(t)));
           for (const id of remove) track(transactions.delete(id));
           track(purchases.put(toStoredCardPurchase(after)));
@@ -236,16 +259,51 @@ export class IdbLedgerStore {
     return result;
   }
 
-  /** Deshace un pago de tarjeta (evento y movimientos) en una sola transacción, solo si es el último de su tarjeta. */
-  async removeCardPaymentEvent(payment: CardPayment): Promise<boolean> {
+  /**
+   * Deshace un pago de tarjeta (evento y movimientos) en una sola transacción, solo si es el último de su tarjeta.
+   * `changes`: compras que se guardan junto con el deshacer (el último pago al cuadrarlas baja); si alguna ya no está
+   * como se leyó, no se escribe nada.
+   */
+  async removeCardPaymentEvent(payment: CardPayment, changes: readonly PurchaseChange[] = []): Promise<boolean> {
     let applied = false;
-    await atomically(this.db, ['transactions', 'cardPayments'], (tx, track) => {
+    await atomically(this.db, ['transactions', 'cardPayments', 'cardPurchases'], (tx, track) => {
       const payments = tx.objectStore('cardPayments');
+      const purchases = tx.objectStore('cardPurchases');
       track(
-        payments.index('by-card').openCursor(cardPaymentRange(payment.cardId), 'prev').then((last) => {
+        Promise.all([
+          payments.index('by-card').openCursor(cardPaymentRange(payment.cardId), 'prev'),
+          Promise.all(changes.map((c) => purchases.get(c.before.id))),
+          purchases.index('by-card').getAll(payment.cardId),
+        ]).then(([last, rows, all]) => {
           if (!last || last.value.id !== payment.id) return;
+          if (!changes.every((c, i) => sameRow(c.before, rows[i]))) return;
+          // Una compra cuadrada que ya cuenta este pago y no viene en `changes` se cuadró después de leer: su `afterSeq`
+          // quedaría apuntando a un pago que ya no existe, y el próximo pago, con la misma seq, no contaría para ella.
+          const changed = new Set(changes.map((c) => c.before.id));
+          if (all.some((row) => !changed.has(row.id) && (row.adjustment?.afterSeq ?? -1) >= payment.seq)) return;
           for (const id of last.value.transactionIds) track(tx.objectStore('transactions').delete(id));
           track(payments.delete(payment.id));
+          for (const c of changes) track(purchases.put(toStoredCardPurchase(c.after)));
+          applied = true;
+        }),
+      );
+    });
+    return applied;
+  }
+
+  /**
+   * Cuadra una compra con el extracto o le quita el ajuste, en una sola transacción: solo si la compra sigue como se
+   * leyó y el último pago de su tarjeta sigue siendo `expectedLastSeq`. Si no, no escribe nada y devuelve false.
+   */
+  async writeAdjustment(before: CardPurchase, after: CardPurchase, expectedLastSeq: number): Promise<boolean> {
+    let applied = false;
+    await atomically(this.db, ['cardPurchases', 'cardPayments'], (tx, track) => {
+      const purchases = tx.objectStore('cardPurchases');
+      const last = tx.objectStore('cardPayments').index('by-card').openCursor(cardPaymentRange(before.cardId), 'prev');
+      track(
+        Promise.all([purchases.get(before.id), last]).then(([row, lastPayment]) => {
+          if (!sameRow(before, row) || (lastPayment?.value.seq ?? 0) !== expectedLastSeq) return;
+          track(purchases.put(toStoredCardPurchase(after)));
           applied = true;
         }),
       );

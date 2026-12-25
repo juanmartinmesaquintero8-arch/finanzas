@@ -48,6 +48,8 @@ Hay una versión pensada para tu celular Android. **Tus datos se guardan solo en
 
 - Se instala como una app normal (con su ícono) y funciona sin internet.
 - Dentro de la app, en **Ajustes**, puedes hacer una **copia de seguridad** (un archivo que puedes mandarte por WhatsApp, Drive o correo) y **recuperarla** si cambias de celular.
+- Te avisa los **pagos de tus tarjetas**: Inicio te lo dice desde 5 días antes, y en **Programados → Tarjetas** el botón **"Recordarme el pago"** descarga tres recordatorios para el calendario de tu celular (5 días antes, 1 día antes y el mismo día), que avisan aunque la app esté cerrada.
+- Te dice más o menos **cuánto pagarás de tarjeta cada mes**: en **Programados → Tarjetas**, el botón **"Próximos meses"** muestra una barra por mes y qué incluye cada uno.
 - Si es tu primera vez, la app te deja mirar todo con **datos de ejemplo** y luego borrarlos.
 
 **Dirección de la app:** https://juanmartinmesaquintero8-arch.github.io/finanzas/

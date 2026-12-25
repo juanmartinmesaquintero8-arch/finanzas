@@ -1,8 +1,10 @@
 import { Money } from '../money/money';
+import { avance, nu, payC } from './nu.fixtures';
 import { CardPurchase, CardPurchaseProps } from './card-purchase';
 import { Allocation, CardPayment, createCardPayment } from './card-payment';
 import { cardCommitments } from './card-commitments';
-import { cardCommitmentsWithPayments, cardDebtWithPayments, cardDue, maxPayment, nextPaymentDate } from './card-due';
+import { cardCommitmentsWithPayments, cardDebtWithPayments, cardDue, maxPayment, nextPaymentDate, purchaseBalances } from './card-due';
+import { allocatePayment } from './payment-allocation';
 import { CreditCard, CreditCardProps } from './credit-card';
 import { cardDebt, firstDueDateFor } from './installments';
 
@@ -217,10 +219,148 @@ describe('cardCommitmentsWithPayments', () => {
     ]);
   });
 
+  it('cada compromiso dice de qué tarjeta es, qué parte es, el interés que aún lleva y si estaba vencido', () => {
+    const p1 = pay(1, d('2026-02-15'), [inst(1, 24_000, 36_000), { kind: 'FEE', month: '2026-01', amount: cop(26_000) }]);
+    const out = cardCommitmentsWithPayments(cards.slice(0, 1), [make()], [p1], d('2026-03-01'), d('2026-03-31'));
+    expect(out.map((c) => [c.card?.cardId, c.card?.part, c.card?.interest.amount, c.card?.overdue])).toEqual([
+      // Cuota 1: su interés ya se pagó; solo falta capital y vencía el 15 feb (se fijó en `from`).
+      ['c1', 'INSTALLMENT', 0n, true],
+      ['c1', 'INSTALLMENT', 23_280n, false],
+      ['c1', 'FEE', 0n, false],
+    ]);
+  });
+
+  it('sin tasa la cuota no lleva interés; la compra de otra tarjeta trae su propia tarjeta', () => {
+    const out = cardCommitmentsWithPayments(cards, [purchases[3]!], [], d('2026-03-01'), d('2026-03-31'));
+    const installments = out.filter((c) => c.card?.part === 'INSTALLMENT');
+    expect(installments.length).toBeGreaterThan(0);
+    expect(installments.every((c) => c.card?.cardId === 'c2' && c.card.interest.isZero())).toBe(true);
+  });
+
   it('pagos de otra tarjeta no cambian nada', () => {
     const elsewhere = pay(1, d('2026-02-15'), [{ kind: 'FEE', month: '2026-01', amount: cop(26_000) }], 'c9');
     expect(cardCommitmentsWithPayments(cards, purchases, [elsewhere], d('2026-01-01'), d('2026-06-30'))).toEqual(
       cardCommitments(cards, purchases, d('2026-01-01'), d('2026-06-30')),
     );
+  });
+});
+
+describe('comisión en lo debido y el pago total (tarjeta nu)', () => {
+  it('antes del corte: nada en el pago mínimo; pago total 1.005.000 (como "Por pagar" de Nu)', () => {
+    expect(cardDue(nu(), [avance()], [], d('2026-11-10'))).toEqual([]);
+    expect(maxPayment(nu(), [avance()], [], d('2026-11-10')).amount).toBe(1_005_000n);
+  });
+
+  it('después del corte: comisión 5.000 y capital 125.000 del 18 dic, comisión antes que capital', () => {
+    const due = cardDue(nu(), [avance()], [], d('2026-12-01'));
+    expect(due.map((i) => [i.kind, i.amount.amount, i.dueDate])).toEqual([
+      ['COMMISSION', 5_000n, d('2026-12-18')],
+      ['CAPITAL', 125_000n, d('2026-12-18')],
+    ]);
+    expect(maxPayment(nu(), [avance()], [], d('2026-12-01')).amount).toBe(1_005_000n);
+  });
+
+  it('sin día de corte: entra cuando la cuota 1 entra al periodo (el 20 nov sí, el 4 nov no)', () => {
+    const sinCorte = nu({ cutDay: undefined });
+    expect(cardDue(sinCorte, [avance()], [], d('2026-11-04'))).toEqual([]);
+    expect(cardDue(sinCorte, [avance()], [], d('2026-11-20')).reduce((a, i) => a + i.amount.amount, 0n)).toBe(130_000n);
+    expect(maxPayment(sinCorte, [avance()], [], d('2026-11-04')).amount).toBe(1_005_000n);
+  });
+
+  it('registrada con 2 cuotas pagadas: sin comisión en lo debido, el pago total ni los compromisos', () => {
+    const av = avance({ paidInstallments: 2 });
+    expect(cardDue(nu(), [av], [], d('2027-01-05')).some((i) => i.kind === 'COMMISSION')).toBe(false);
+    expect(maxPayment(nu(), [av], [], d('2027-01-05')).amount).toBe(750_000n);
+    expect(cardCommitmentsWithPayments([nu()], [av], [], d('2026-11-10'), d('2027-12-31')).some((c) => c.description.endsWith('(comisión)'))).toBe(false);
+  });
+
+  it('con la comisión pagada a medias, lo debido trae solo lo que falta y el pago total no la cuenta dos veces', () => {
+    const due = cardDue(nu(), [avance()], [payC(2_000)], d('2026-12-01'));
+    expect(due[0]).toMatchObject({ kind: 'COMMISSION', overdue: false });
+    expect(due[0]!.amount.amount).toBe(3_000n);
+    expect(maxPayment(nu(), [avance()], [payC(2_000)], d('2026-12-01')).amount).toBe(1_003_000n);
+  });
+
+  it('Saldo Real: la comisión el 18 dic por 5.000, antes de la cuota 1/8', () => {
+    const cs = cardCommitmentsWithPayments([nu()], [avance()], [], d('2026-11-10'), d('2026-12-31'));
+    expect(cs.map((c) => [c.description, c.date, c.amount.amount])).toEqual([
+      ['Avance a cuenta (comisión)', d('2026-12-18'), 5_000n],
+      ['Avance a cuenta (cuota 1/8)', d('2026-12-18'), 125_000n],
+    ]);
+  });
+
+  it('lo que vence justo en `from` no está vencido', () => {
+    const out = cardCommitmentsWithPayments([card({ fee: { kind: 'FIXED_MONTHLY', amount: cop(26_000) } })], [make({ commission: cop(5_000) })], [], d('2026-02-15'), d('2026-02-15'));
+    expect(out.map((c) => c.card?.part)).toEqual(['COMMISSION', 'INSTALLMENT', 'FEE']);
+    expect(out.map((c) => [c.date.toISOString().slice(0, 10), c.card?.overdue])).toEqual(out.map(() => ['2026-02-15', false]));
+  });
+
+  it('la comisión vencida queda en `from` y se marca vencida', () => {
+    const cs = cardCommitmentsWithPayments([nu()], [avance()], [], d('2026-12-20'), d('2026-12-31'));
+    const commission = cs.find((c) => c.card?.part === 'COMMISSION')!;
+    expect([commission.date, commission.amount.amount, commission.card?.overdue]).toEqual([d('2026-12-20'), 5_000n, true]);
+  });
+
+  it('la comisión se marca como comisión, sin interés', () => {
+    const cs = cardCommitmentsWithPayments([nu()], [avance()], [], d('2026-11-10'), d('2026-12-31'));
+    expect(cs.map((c) => [c.card?.part, c.card?.interest.amount, c.card?.overdue])).toEqual([
+      ['COMMISSION', 0n, false],
+      ['INSTALLMENT', 0n, false],
+    ]);
+  });
+
+  it('cardCommitments (sin pagos) trae lo mismo, y los pagos de comisión de más se detectan', () => {
+    const args = [[nu()], [avance()]] as const;
+    expect(cardCommitmentsWithPayments(...args, [], d('2026-11-10'), d('2026-12-31'))).toEqual(cardCommitments(...args, d('2026-11-10'), d('2026-12-31')));
+    expect(() => cardCommitmentsWithPayments(...args, [payC(6_000)], d('2026-11-10'), d('2026-12-31'))).toThrow('El pago supera la comisión');
+  });
+
+  it('comisión vencida y sin pagar: sale vencida en lo debido y se reparte primero en su fecha (manejo, comisión, interés, capital)', () => {
+    const c = card({ fee: { kind: 'FIXED_MONTHLY', amount: cop(26_000) } });
+    const p = make({ commission: cop(5_000) });
+    const due = cardDue(c, [p], [], d('2026-03-01'));
+    expect(view(due).slice(0, 4)).toEqual([
+      ['FEE', '2026-01', null, '2026-02-15', 26_000n, true],
+      ['COMMISSION', 'p1', null, '2026-02-15', 5_000n, true],
+      ['INTEREST', 'p1', 1, '2026-02-15', 24_000n, true],
+      ['CAPITAL', 'p1', 1, '2026-02-15', 100_000n, true],
+    ]);
+    const allocations = allocatePayment(due, cop(26_000 + 5_000 + 24_000 + 1), { purchases: purchaseBalances(c, [p], [], d('2026-03-01')), dueDay: c.dueDay });
+    expect(allocations).toEqual([
+      { kind: 'FEE', month: '2026-01', amount: cop(26_000) },
+      { kind: 'COMMISSION', purchaseId: 'p1', amount: cop(5_000) },
+      inst(1, 24_000, 1),
+    ]);
+  });
+
+  it('comisión con el corte pasado pero que vence después de la próxima fecha de pago: aún no está en lo debido, sí en el pago total', () => {
+    // Sin día de corte, el corte de la cuota 1 es la compra (10 ene); vence el 15 mar, después del 15 feb.
+    // El pago total también trae el interés de la cuota 1, ya fijado en su corte (24.000).
+    const p = make({ commission: cop(5_000), firstDueDate: d('2026-03-15') });
+    expect(cardDue(card(), [p], [], d('2026-02-01'))).toEqual([]);
+    expect(maxPayment(card(), [p], [], d('2026-02-01')).amount).toBe(1_200_000n + 5_000n + 24_000n);
+  });
+});
+
+describe('interés ya fijado de una cuota que aún no está en lo debido', () => {
+  // Sin día de corte, el corte de la cuota 1 es la compra (3 nov): su interés (20.000) queda fijado ese día,
+  // pero vence el 18 dic, después de la próxima fecha de pago (18 nov).
+  const c = nu({ cutDay: undefined });
+  const av = avance({ monthlyRatePpm: 20_000 });
+  const on = d('2026-11-04');
+
+  it('el pago total lo incluye y pagarlo deja la tarjeta sin nada por pagar', () => {
+    expect(cardDue(c, [av], [], on)).toEqual([]);
+    const max = maxPayment(c, [av], [], on);
+    expect(max.amount).toBe(1_000_000n + 5_000n + 20_000n);
+    const allocations = allocatePayment(cardDue(c, [av], [], on), max, { purchases: purchaseBalances(c, [av], [], on), dueDay: c.dueDay });
+    const pays = [createCardPayment({ id: 'x', cardId: 'c1', seq: 1, paidOn: on, fromAccountId: 'a1', total: max, allocations, transactionIds: [] })];
+    expect(maxPayment(c, [av], pays, on).amount).toBe(0n);
+    for (const day of ['2026-11-20', '2026-12-18', '2027-01-20', '2027-07-01']) expect(cardDue(c, [av], pays, d(day))).toEqual([]);
+  });
+
+  it('con plata de más, el adelanto paga primero ese interés y luego el capital', () => {
+    const allocations = allocatePayment([], cop(5_000 + 20_000 + 10_000), { purchases: purchaseBalances(c, [av], [], on), dueDay: c.dueDay });
+    expect(allocations).toEqual([{ kind: 'COMMISSION', purchaseId: 'av', amount: cop(5_000) }, inst(1, 20_000, 10_000, 'av')]);
   });
 });

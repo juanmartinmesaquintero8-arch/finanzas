@@ -13,17 +13,26 @@ interface Props<T extends string> {
   options: ChipOption<T>[];
   value: T | '';
   onChange: (value: T) => void;
+  error?: string;
 }
 
 /** Grupo de chips de selección única (accesible como radiogroup). */
-export function ChipGroup<T extends string>({ label, options, value, onChange }: Props<T>) {
+export function ChipGroup<T extends string>({ label, options, value, onChange, error }: Props<T>) {
   const id = useId();
+  const errorId = `${id}-error`;
   return (
     <div className={ui.field}>
       <span className={ui.label} id={id}>
         {label}
       </span>
-      <div className={ui.chips} role="radiogroup" aria-labelledby={id} aria-label={label}>
+      <div
+        className={ui.chips}
+        role="radiogroup"
+        aria-labelledby={id}
+        aria-label={label}
+        aria-invalid={error ? 'true' : undefined}
+        aria-describedby={error ? errorId : undefined}
+      >
         {options.map((o) => (
           <button
             key={o.value}
@@ -37,6 +46,11 @@ export function ChipGroup<T extends string>({ label, options, value, onChange }:
           </button>
         ))}
       </div>
+      {error && (
+        <p id={errorId} className={ui.error}>
+          {error}
+        </p>
+      )}
     </div>
   );
 }

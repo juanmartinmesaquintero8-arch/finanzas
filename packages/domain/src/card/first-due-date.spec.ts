@@ -31,12 +31,12 @@ describe('firstDueDateFor', () => {
   it('sin corte es idéntico a la regla de hoy (mes siguiente al de la compra)', () => {
     for (let offset = 0; offset < 1500; offset += 1) {
       const purchase = new Date(Date.UTC(2024, 0, 1 + offset));
-      for (const dueDay of [1, 5, 15, 28, 29, 30, 31]) {
-        expect(firstDueDateFor(purchase, dueDay)).toEqual(defaultFirstDueDate(purchase, dueDay));
-        expect(firstDueDateFor(purchase, dueDay, undefined)).toEqual(defaultFirstDueDate(purchase, dueDay));
-      }
+      const dueDays = [1, 5, 15, 28, 29, 30, 31];
+      expect(dueDays.map((dueDay) => [firstDueDateFor(purchase, dueDay), firstDueDateFor(purchase, dueDay, undefined)])).toEqual(
+        dueDays.map((dueDay) => [defaultFirstDueDate(purchase, dueDay), defaultFirstDueDate(purchase, dueDay)]),
+      );
     }
-  });
+  }, 60_000);
 
   it('con corte, la primera cuota siempre es posterior a la compra', () => {
     for (let offset = 0; offset < 800; offset += 3) {

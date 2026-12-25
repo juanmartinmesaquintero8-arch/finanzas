@@ -21,18 +21,20 @@ import {
   type Allocation,
   type CardFee,
   type CardPayment,
+  type CutChange,
   type ExtraMode,
   type Frequency,
+  type StatementAdjustment,
   type Transaction,
   type TransactionType,
 } from '@finanzas/domain';
 import type { LedgerSnapshot, LedgerWrite } from '@/data/idb-ledger-store';
-import { MAX_CARD_ID, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_IMPORT_TEXT, isInt64 } from './limits';
+import { MAX_CARD_ID, MAX_CARD_PAYMENTS, MAX_CARD_PURCHASES, MAX_CREDIT_CARDS, MAX_IMPORT_TEXT, adjustmentFits, isInt64 } from './limits';
 import { isoDay, parseDay } from './support';
 import { toAccountView, toScheduledView, toTransactionView } from './views';
 
 /** Versión del formato del archivo. Subirla cuando cambie la forma de los datos. */
-export const BACKUP_VERSION = 5;
+export const BACKUP_VERSION = 8;
 
 /** Tamaño máximo del archivo de copia (bytes). */
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
@@ -81,11 +83,26 @@ function toCardRow(c: CreditCard) {
     name: c.name,
     dueDay: c.dueDay,
     cutDay: c.cutDay ?? null,
+    ...(c.cutHistory.length > 0 ? { cutHistory: c.cutHistory.map((h) => ({ until: isoDay(h.until), cutDay: h.cutDay })) } : {}),
     paymentAccountId: c.paymentAccountId,
     fee: c.fee.kind === 'NONE' ? { kind: c.fee.kind } : { kind: c.fee.kind, amount: c.fee.amount.toJSON() },
     rate: c.rate ? { basis: c.rate.basis, ppm: c.rate.ppm } : null,
     feeStartMonth: c.feeStartMonth,
     feesSettledThrough: c.feesSettledThrough ?? null,
+  };
+}
+
+function toAdjustmentRow(a: StatementAdjustment) {
+  return {
+    madeOn: isoDay(a.madeOn),
+    afterSeq: a.afterSeq,
+    dueDate: isoDay(a.dueDate),
+    capital: a.capital.toJSON(),
+    interest: a.interest.toJSON(),
+    balance: a.balance.toJSON(),
+    remaining: a.remaining,
+    nextDueDate: isoDay(a.nextDueDate),
+    ...(a.dueDayAnchor === undefined ? {} : { dueDayAnchor: a.dueDayAnchor }),
   };
 }
 
@@ -103,12 +120,16 @@ function toPurchaseRow(p: CardPurchase) {
     paidInstallments: p.paidInstallments,
     closedOn: p.closedOn ? isoDay(p.closedOn) : null,
     dueDayAnchor: p.dueDayAnchor ?? null,
+    commission: p.commission.isZero() ? null : p.commission.toJSON(),
+    // Solo las compras cuadradas con el extracto traen el campo.
+    ...(p.adjustment ? { adjustment: toAdjustmentRow(p.adjustment) } : {}),
   };
 }
 
 function toAllocationRow(a: Allocation) {
   if (a.kind === 'INSTALLMENT') return { kind: a.kind, purchaseId: a.purchaseId, number: a.number, interest: a.interest.toJSON(), capital: a.capital.toJSON() };
   if (a.kind === 'EXTRA') return { kind: a.kind, purchaseId: a.purchaseId, capital: a.capital.toJSON() };
+  if (a.kind === 'COMMISSION') return { kind: a.kind, purchaseId: a.purchaseId, amount: a.amount.toJSON() };
   return { kind: a.kind, month: a.month, amount: a.amount.toJSON() };
 }
 
@@ -126,9 +147,18 @@ function toCardPaymentRow(p: CardPayment) {
   };
 }
 
+/**
+ * La versión que se escribe: v8 solo si alguna tarjeta trae historial del corte. Sin él el formato es igual al de v7,
+ * y escribirla como v7 deja que la versión publicada antes (que lee hasta v7) la restaure.
+ */
+function versionFor(snapshot: LedgerWrite): number {
+  const anyHistory = (snapshot.creditCards ?? []).some((c) => (c.cutHistory ?? []).length > 0);
+  return anyHistory ? BACKUP_VERSION : CUT_HISTORY_SINCE - 1;
+}
+
 export function serializeBackup(snapshot: LedgerWrite, exportedAt: Date): string {
   const file: BackupFile = {
-    version: BACKUP_VERSION,
+    version: versionFor(snapshot),
     exportedAt: exportedAt.toISOString(),
     accounts: snapshot.accounts.map(toAccountView),
     transactions: snapshot.transactions.map(toTransactionView),
@@ -314,7 +344,20 @@ function parseCardRate(raw: unknown, who: string): InterestRate | undefined {
   }
 }
 
-function parseCard(raw: unknown): CreditCard {
+/** Desde esta versión una tarjeta puede traer el historial de su día de corte. */
+const CUT_HISTORY_SINCE = 8;
+
+/** Historial del corte: ausente o null es que nunca cambió; el orden y los días los valida la tarjeta. */
+function parseCutHistory(raw: unknown, who: string, version: number): CutChange[] | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  if (version < CUT_HISTORY_SINCE || !Array.isArray(raw)) throw invalidData(who);
+  return raw.map((item) => {
+    if (!isObj(item) || typeof item.cutDay !== 'number') throw invalidData(who);
+    return { until: cardDate(item.until, who), cutDay: item.cutDay };
+  });
+}
+
+function parseCard(raw: unknown, version: number): CreditCard {
   if (!isObj(raw)) throw new Invalid(DAMAGED);
   const who = labelOf('card', raw.name);
   const cardId = cardScopedId(raw.id, who);
@@ -322,12 +365,14 @@ function parseCard(raw: unknown): CreditCard {
   const fee = parseCardFee(raw.fee, who);
   const rate = parseCardRate(raw.rate, who);
   const name = text(raw.name, who);
+  const cutHistory = parseCutHistory(raw.cutHistory, who, version);
   return checked(who, () =>
     CreditCard.create({
       id: cardId,
       name,
       dueDay: raw.dueDay as number,
       cutDay: raw.cutDay === null || raw.cutDay === undefined ? undefined : (raw.cutDay as number),
+      cutHistory,
       paymentAccountId: id(raw.paymentAccountId),
       fee,
       rate,
@@ -337,11 +382,45 @@ function parseCard(raw: unknown): CreditCard {
   );
 }
 
-function parsePurchase(raw: unknown): CardPurchase {
+/** Desde esta versión el archivo trae comisiones; en una copia anterior, una comisión es un dato que no puede estar. */
+const COMMISSION_SINCE = 6;
+
+/** Comisión de una compra; ausente o null vale 0 en cualquier versión. */
+function parseCommission(raw: unknown, who: string, version: number): Money | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  if (version < COMMISSION_SINCE) throw invalidData(who);
+  return money(raw, who);
+}
+
+/** Desde esta versión una compra puede traer su ajuste con el extracto. */
+const ADJUSTMENT_SINCE = 7;
+
+/** Ajuste con el extracto de una compra; ausente o null es una compra sin ajuste. Lo demás lo valida la compra. */
+function parseAdjustment(raw: unknown, who: string, version: number): StatementAdjustment | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  if (version < ADJUSTMENT_SINCE || !isObj(raw)) throw invalidData(who);
+  const { afterSeq, remaining, dueDayAnchor } = raw;
+  if (typeof afterSeq !== 'number' || typeof remaining !== 'number') throw invalidData(who);
+  if (dueDayAnchor !== undefined && typeof dueDayAnchor !== 'number') throw invalidData(who);
+  return {
+    madeOn: cardDate(raw.madeOn, who),
+    afterSeq,
+    dueDate: cardDate(raw.dueDate, who),
+    capital: money(raw.capital, who),
+    interest: money(raw.interest, who),
+    balance: money(raw.balance, who),
+    remaining,
+    nextDueDate: cardDate(raw.nextDueDate, who),
+    ...(dueDayAnchor === undefined ? {} : { dueDayAnchor }),
+  };
+}
+
+function parsePurchase(raw: unknown, version: number): CardPurchase {
   if (!isObj(raw)) throw new Invalid(DAMAGED);
   const who = labelOf('purchase', raw.description);
   const purchaseId = cardScopedId(raw.id, who);
   const amount = money(raw.amount, who);
+  const commission = parseCommission(raw.commission, who, version);
   const ppm = raw.monthlyRatePpm;
   if (typeof ppm !== 'number' || !Number.isSafeInteger(ppm) || ppm < 0 || ppm > MAX_MV_PPM) throw invalidRate(who);
   const description = text(raw.description, who);
@@ -354,7 +433,8 @@ function parsePurchase(raw: unknown): CardPurchase {
   const purchaseDate = cardDate(raw.purchaseDate, who);
   const firstDueDate = cardDate(raw.firstDueDate, who);
   const closedOn = raw.closedOn === null || raw.closedOn === undefined ? undefined : cardDate(raw.closedOn, who);
-  return checked(who, () =>
+  const adjustment = parseAdjustment(raw.adjustment, who, version);
+  const purchase = checked(who, () =>
     CardPurchase.create({
       id: purchaseId,
       cardId: id(raw.cardId),
@@ -366,10 +446,15 @@ function parsePurchase(raw: unknown): CardPurchase {
       firstDueDate,
       monthlyRatePpm: ppm,
       paidInstallments,
+      commission,
       closedOn,
       dueDayAnchor: raw.dueDayAnchor === null || raw.dueDayAnchor === undefined ? undefined : (raw.dueDayAnchor as number),
+      adjustment,
     }),
   );
+  // Igual que al cuadrar en la app: cada monto cabe, pero la suma de lo que puede cobrar también tiene que caber.
+  if (!adjustmentFits(purchase)) throw invalidData(who);
+  return purchase;
 }
 
 function scopedId(v: unknown, who: string, max = MAX_CARD_ID): string {
@@ -378,23 +463,24 @@ function scopedId(v: unknown, who: string, max = MAX_CARD_ID): string {
   return v;
 }
 
-const ALLOCATION_KINDS = ['INSTALLMENT', 'EXTRA', 'FEE'] as const;
+const ALLOCATION_KINDS = ['INSTALLMENT', 'EXTRA', 'COMMISSION', 'FEE'] as const;
 
-function parseAllocation(raw: unknown, who: string): Allocation {
+function parseAllocation(raw: unknown, who: string, version: number): Allocation {
   if (!isObj(raw)) throw invalidData(who);
   const kind = raw.kind as (typeof ALLOCATION_KINDS)[number];
-  if (!ALLOCATION_KINDS.includes(kind)) throw invalidData(who);
+  if (!ALLOCATION_KINDS.includes(kind) || (kind === 'COMMISSION' && version < COMMISSION_SINCE)) throw invalidData(who);
   if (kind === 'FEE') {
     if (typeof raw.month !== 'string') throw invalidData(who);
     return { kind, month: raw.month, amount: money(raw.amount, who) };
   }
   const purchaseId = scopedId(raw.purchaseId, who);
   if (kind === 'EXTRA') return { kind, purchaseId, capital: money(raw.capital, who) };
+  if (kind === 'COMMISSION') return { kind, purchaseId, amount: money(raw.amount, who) };
   return { kind, purchaseId, number: raw.number as number, interest: money(raw.interest, who), capital: money(raw.capital, who) };
 }
 
 /** Un pago de tarjeta: se nombra por su tarjeta («un pago de la tarjeta «Visa»»). */
-function parseCardPayment(raw: unknown, cardNames: ReadonlyMap<string, string>): CardPayment {
+function parseCardPayment(raw: unknown, cardNames: ReadonlyMap<string, string>, version: number): CardPayment {
   if (!isObj(raw)) throw new Invalid(DAMAGED);
   const cardName = typeof raw.cardId === 'string' ? cardNames.get(raw.cardId) : undefined;
   if (cardName === undefined) throw new Invalid(`${UNUSABLE_PREFIX}un pago es de una tarjeta que no existe en la copia.`);
@@ -402,7 +488,7 @@ function parseCardPayment(raw: unknown, cardNames: ReadonlyMap<string, string>):
   const paymentId = scopedId(raw.id, who);
   const total = money(raw.total, who);
   if (!Array.isArray(raw.allocations) || !Array.isArray(raw.transactionIds)) throw invalidData(who);
-  const allocations = raw.allocations.map((a) => parseAllocation(a, who));
+  const allocations = raw.allocations.map((a) => parseAllocation(a, who, version));
   const transactionIds = raw.transactionIds.map((t) => scopedId(t, who, 100));
   const paidOn = cardDate(raw.paidOn, who);
   const extraMode = raw.extraMode === null || raw.extraMode === undefined ? undefined : (raw.extraMode as ExtraMode);
@@ -435,7 +521,7 @@ function assertCardPayments(
   accountIds: ReadonlySet<string>,
   transactionIds: ReadonlySet<string>,
 ): void {
-  const purchaseCard = new Map(purchases.map((p) => [p.id, p.cardId]));
+  const purchasesById = new Map(purchases.map((p) => [p.id, p]));
   const claimed = new Set<string>();
   const cardsById = new Map(cards.map((c) => [c.id, c]));
   const byCard = new Map<string, { seqs: Set<number>; payments: CardPayment[] }>();
@@ -444,9 +530,11 @@ function assertCardPayments(
     const who = labelOf('cardPayment', card.name);
     if (!accountIds.has(p.fromAccountId)) throw unusable(who, 'se pagó desde una cuenta que no existe en la copia.');
     for (const a of p.allocations) {
-      if (a.kind !== 'FEE' && purchaseCard.has(a.purchaseId) && purchaseCard.get(a.purchaseId) !== p.cardId) {
-        throw unusable(who, 'reparte plata a una compra de otra tarjeta.');
-      }
+      const purchase = a.kind === 'FEE' ? undefined : purchasesById.get(a.purchaseId);
+      if (!purchase) continue;
+      if (purchase.cardId !== p.cardId) throw unusable(who, 'reparte plata a una compra de otra tarjeta.');
+      // La app no liquida una compra con comisión pagada. El cálculo de abajo se salta las cerradas, por eso se mira aquí.
+      if (a.kind === 'COMMISSION' && purchase.isClosed) throw invalidData(who);
     }
     for (const t of p.transactionIds) {
       if (!transactionIds.has(t)) throw unusable(who, 'tiene movimientos que no están en la copia.');
@@ -474,10 +562,21 @@ function assertCardPayments(
     checked(who, () => {
       // Cada fecha contra la del pago anterior: si no retroceden, el último es el más reciente.
       sorted.forEach((p, i) => validatePaymentDate(p.paidOn, i > 0 ? [sorted[i - 1]!] : [], last));
-      // Si los pagos no cuadran con las compras (más capital o interés que el de la cuota, compra cerrada…), el cálculo falla.
+      // Si los pagos no cuadran con las compras (más capital, interés o comisión que los de la compra…), el cálculo falla.
       cardDebtWithPayments([card], cardPurchases, sorted);
       cardCommitmentsWithPayments([card], cardPurchases, sorted, last, last);
     });
+  }
+}
+
+/** Una compra se cuadra con el último pago que tenía su tarjeta: ese pago tiene que estar en la copia (0 = ninguno). */
+function assertAdjustedAfterKnownPayments(purchases: readonly CardPurchase[], payments: readonly CardPayment[]): void {
+  const lastSeq = new Map<string, number>();
+  for (const p of payments) lastSeq.set(p.cardId, Math.max(lastSeq.get(p.cardId) ?? 0, p.seq));
+  for (const p of purchases) {
+    if (p.adjustment && p.adjustment.afterSeq > (lastSeq.get(p.cardId) ?? 0)) {
+      throw unusable(labelOf('purchase', p.description), 'se cuadró con un pago de la tarjeta que no está en la copia.');
+    }
   }
 }
 
@@ -503,6 +602,7 @@ export function parseBackup(text: string): ParsedBackup {
       throw new Invalid(NOT_A_BACKUP);
     }
     if (json.version > BACKUP_VERSION) throw new Invalid(NEWER);
+    const version = json.version;
     const accountsRaw = arrayOf(json.accounts);
     const transactionsRaw = arrayOf(json.transactions);
     const scheduledRaw = arrayOf(json.scheduledExpenses);
@@ -541,10 +641,10 @@ export function parseBackup(text: string): ParsedBackup {
       transactions = transactionsRaw.map(parseTransaction);
       scheduledExpenses = scheduledRaw.map(parseScheduled);
       scheduledIncomes = incomesRaw.map(parseIncome);
-      creditCards = cardsRaw.map(parseCard);
-      cardPurchases = purchasesRaw.map(parsePurchase);
+      creditCards = cardsRaw.map((c) => parseCard(c, version));
+      cardPurchases = purchasesRaw.map((p) => parsePurchase(p, version));
       const cardNames = new Map(creditCards.map((c) => [c.id, c.name]));
-      cardPayments = paymentsRaw.map((p) => parseCardPayment(p, cardNames));
+      cardPayments = paymentsRaw.map((p) => parseCardPayment(p, cardNames, version));
     } catch (e) {
       if (e instanceof Invalid) throw e;
       if (e instanceof DomainValidationError || e instanceof InvalidMoneyError || e instanceof RangeError || e instanceof SyntaxError) {
@@ -573,6 +673,7 @@ export function parseBackup(text: string): ParsedBackup {
       if (!knownCards.has(p.cardId)) throw unusable(labelOf('purchase', p.description), 'es de una tarjeta que no existe en la copia.');
     }
     assertCardPayments(cardPayments, creditCards, cardPurchases, known, new Set(transactions.map((t) => t.id)));
+    assertAdjustedAfterKnownPayments(cardPurchases, cardPayments);
 
     return {
       ok: true,

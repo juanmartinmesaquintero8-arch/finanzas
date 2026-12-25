@@ -34,6 +34,7 @@
 }
 
 .chip[aria-checked='true'],
+.chip[aria-pressed='true'],
 .chip[aria-current='true'] {
   background: var(--primary);
   border-color: var(--primary);

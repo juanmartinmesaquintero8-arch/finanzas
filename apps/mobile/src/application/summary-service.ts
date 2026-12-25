@@ -2,16 +2,22 @@ import {
   BalanceCalculator,
   ProjectionEngine,
   cardCommitmentsWithPayments,
+  comparePaymentAlerts,
+  paymentAlert,
   startOfDayUTC,
   type Account,
   type BalanceSnapshot,
   type CardPayment,
   type CardPurchase,
   type CreditCard,
+  type Money,
+  type PaymentAlert,
   type ScheduledExpense,
   type ScheduledIncome,
 } from '@finanzas/domain';
-import { todayISO, type ProjectionWithIncome } from '@finanzas/ui';
+import { todayISO, type CardPaymentReview, type ProjectionWithIncome } from '@finanzas/ui';
+import { cardOnDay } from './card-on-day';
+import { commitmentView } from './commitment-view';
 import { CURRENCY, isoDay, parseDay, type ServiceContext } from './support';
 
 interface Base {
@@ -24,6 +30,18 @@ interface Base {
   cardPayments: CardPayment[];
 }
 
+/** Lo guardado con esa clave o, si no hay, lo que dé `compute`. Un fallo no se guarda: la próxima vez se intenta otra vez. */
+function remember<T>(cache: Map<string, Promise<T>>, key: string, compute: () => Promise<T>): Promise<T> {
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const result = compute();
+  cache.set(key, result);
+  result.catch(() => {
+    if (cache.get(key) === result) cache.delete(key);
+  });
+  return result;
+}
+
 /**
  * Resumen y proyección (Saldo Real Disponible). Los cálculos se memoizan por versión de datos:
  * se invalidan solos cuando cualquier servicio escribe (ChangeBus), y cambiar de horizonte
@@ -33,8 +51,10 @@ export class SummaryService {
   private readonly calculator = new BalanceCalculator(CURRENCY);
   private readonly engine = new ProjectionEngine(CURRENCY);
   private version = -1;
-  private base?: Promise<Base>;
+  private base = new Map<'base', Promise<Base>>();
   private projections = new Map<string, Promise<ProjectionWithIncome>>();
+  /** Avisos de pago por día. */
+  private alerts = new Map<string, Promise<CardPaymentReview>>();
 
   constructor(private readonly ctx: ServiceContext) {}
 
@@ -44,23 +64,53 @@ export class SummaryService {
     const target = parseDay(to);
     const cutoff = target.getTime() < from.getTime() ? from : target;
     const key = `${isoDay(from)}:${isoDay(cutoff)}`;
-    let cached = this.projections.get(key);
-    if (!cached) {
-      cached = this.compute(from, cutoff);
-      this.projections.set(key, cached);
+    return remember(this.projections, key, () => this.compute(from, cutoff));
+  }
+
+  /** Tarjetas con un pago vencido o que vence pronto, y las que no se pudieron revisar. Usa lo ya leído para la proyección. */
+  paymentAlerts(): Promise<CardPaymentReview> {
+    this.syncVersion();
+    const day = todayISO(this.ctx.now());
+    return remember(this.alerts, day, () => this.computeAlerts(parseDay(day)));
+  }
+
+  private async computeAlerts(today: Date): Promise<CardPaymentReview> {
+    const { cards, purchases, cardPayments } = await this.loadBase();
+    const found: { card: CreditCard; alert: PaymentAlert; minimum: Money }[] = [];
+    const unchecked: CardPaymentReview['unchecked'] = [];
+    for (const card of cards) {
+      // Cada tarjeta por aparte: los datos dañados de una no esconden el aviso de las demás.
+      try {
+        const { snapshot, statement } = cardOnDay(card, purchases, cardPayments, today);
+        const alert = paymentAlert(snapshot.due, today);
+        if (alert) found.push({ card, alert, minimum: statement.minimumPayment });
+      } catch {
+        unchecked.push({ cardId: card.id, cardName: card.name });
+      }
     }
-    return cached;
+    const alerts = found
+      .sort((a, b) => comparePaymentAlerts(a.alert, b.alert) || a.card.name.localeCompare(b.card.name, 'es'))
+      .map(({ card, alert, minimum }) => ({
+        cardId: card.id,
+        cardName: card.name,
+        dueDate: isoDay(alert.dueDate),
+        daysLeft: alert.daysLeft,
+        overdue: alert.overdue,
+        minimumPayment: minimum.amount.toString(),
+      }));
+    return { alerts, unchecked };
   }
 
   private syncVersion(): void {
     if (this.version === this.ctx.bus.version) return;
     this.version = this.ctx.bus.version;
-    this.base = undefined;
+    this.base = new Map();
     this.projections = new Map();
+    this.alerts = new Map();
   }
 
   private loadBase(): Promise<Base> {
-    this.base ??= (async () => {
+    return remember(this.base, 'base', async () => {
       const [accounts, deltas, scheduled, incomes, cards, purchases, cardPayments] = await Promise.all([
         this.ctx.accounts.findAll(),
         this.ctx.transactions.balanceDeltas(),
@@ -71,8 +121,7 @@ export class SummaryService {
         this.ctx.cardPayments.findAll(),
       ]);
       return { accounts, snapshot: this.calculator.fromTotals(accounts, deltas), scheduled, incomes, cards, purchases, cardPayments };
-    })();
-    return this.base;
+    });
   }
 
   private async compute(from: Date, to: Date): Promise<ProjectionWithIncome> {
@@ -81,6 +130,7 @@ export class SummaryService {
     const extraCommitments = cardCommitmentsWithPayments(cards, purchases, cardPayments, from, to);
     const projection = this.engine.project({ snapshot, scheduledExpenses: scheduled, scheduledIncomes: incomes, extraCommitments, from: startOfDayUTC(from), to });
     const names = new Map(accounts.map((a) => [a.id, a.name]));
+    const cardNames = new Map(cards.map((c) => [c.id, c.name]));
     return {
       from: isoDay(projection.from),
       to: isoDay(projection.to),
@@ -88,13 +138,7 @@ export class SummaryService {
       committed: projection.committed.toJSON(),
       availableBalance: projection.availableBalance.toJSON(),
       isShortfall: projection.isShortfall,
-      commitments: projection.commitments.map((c) => ({
-        scheduledExpenseId: c.scheduledExpenseId,
-        description: c.description,
-        accountId: c.accountId,
-        date: isoDay(c.date),
-        amount: c.amount.toJSON(),
-      })),
+      commitments: projection.commitments.map((c) => commitmentView(c, cardNames)),
       accounts: projection.accounts.map((a) => ({
         accountId: a.accountId,
         name: names.get(a.accountId) ?? '',

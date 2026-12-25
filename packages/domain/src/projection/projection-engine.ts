@@ -7,6 +7,16 @@ import { startOfDayUTC } from '../shared/date';
 /** Origen de un compromiso; los gastos programados no lo llevan. */
 export type CommitmentKind = 'CARD_INSTALLMENT' | 'CARD_FEE';
 
+/** Lo que se sabe de un compromiso de tarjeta, para mostrarlo agrupado por tarjeta y fecha. */
+export interface CardCommitmentInfo {
+  cardId: string;
+  part: 'INSTALLMENT' | 'COMMISSION' | 'FEE';
+  /** Interés que aún falta dentro de `amount` (solo cuotas; cero en manejo y comisión). */
+  interest: Money;
+  /** Vencía antes de `from` y por eso quedó con fecha `from`. */
+  overdue: boolean;
+}
+
 export interface Commitment {
   /** Id del origen: el gasto programado, o la compra / tarjeta cuando `kind` está presente. */
   scheduledExpenseId: string;
@@ -15,6 +25,8 @@ export interface Commitment {
   accountId: string;
   date: Date;
   amount: Money;
+  /** Solo en los compromisos de tarjeta. */
+  card?: CardCommitmentInfo;
 }
 
 export interface AccountProjection {
